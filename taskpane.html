@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GeoKMZ</title>
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <link rel="stylesheet" href="taskpane.css">
+  <script src="lib/jszip.min.js"></script>
+  <script src="lib/proj4.js"></script>
+  <script src="kmzcore.js"></script>
+</head>
+<body>
+  <header class="brand">
+    <div class="mark" aria-hidden="true">
+      <svg viewBox="0 0 40 40"><rect width="40" height="40" rx="9" fill="#fff" fill-opacity=".14"/>
+        <path d="M20 33s-9-7.6-9-15a9 9 0 0 1 18 0c0 7.4-9 15-9 15z" fill="none" stroke="#fff" stroke-width="3.2" stroke-linejoin="round"/>
+        <circle cx="20" cy="18" r="3.4" fill="#C9B6F2"/></svg>
+    </div>
+    <div class="titles">
+      <div class="t1">GeoKMZ</div>
+      <div class="t2">Excel ⇄ Google Earth</div>
+    </div>
+    <span id="envBadge" class="env" hidden>Demo</span>
+    <button id="btnFloat" class="hbtn" title="Abrir en ventana flotante" hidden><i data-i="float"></i></button>
+    <button id="btnDock" class="hbtn" title="Volver al panel de Excel" hidden><i data-i="dock"></i></button>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="export" role="tab"><i data-i="kmzOut"></i><span>Exportar</span></button>
+    <button class="tab" data-tab="import" role="tab"><i data-i="kmzIn"></i><span>Leer KMZ</span></button>
+    <button class="tab" data-tab="merge" role="tab"><i data-i="layers"></i><span>Combinar</span></button>
+  </nav>
+
+  <main>
+    <!-- ============================ EXPORTAR ============================ -->
+    <section id="tab-export" class="pane active">
+      <div class="card" id="cardSource">
+        <h3><b>1</b> Datos de origen <span class="sum" id="sumSource"></span></h3>
+        <div class="row">
+          <select id="srcSelect" class="grow" title="Origen de los datos">
+            <option value="__sel">Selección actual de la hoja</option>
+          </select>
+          <button class="icon-btn" id="btnRefreshSrc" title="Actualizar tablas y nombres"><i data-i="refresh"></i></button>
+        </div>
+        <label class="full">Encabezado
+          <select id="hdrMode">
+            <option value="auto">Automático (detecta títulos y encabezados de varias filas)</option>
+            <option value="first">Primera fila de la selección</option>
+            <option value="none">Sin encabezados</option>
+          </select>
+        </label>
+        <button class="btn primary wide" id="btnRead"><i data-i="table"></i> Leer datos de Excel</button>
+        <div id="readInfo" class="hint"></div>
+      </div>
+
+      <div class="card collapsed" id="cardColumns" hidden>
+        <h3><b>2</b> Columnas <span class="sum" id="sumColumns"></span></h3>
+        <div id="colSummary" class="col-summary"></div>
+        <div class="grid2">
+          <label><span>Nombre / código <em>*</em></span><select id="mapName"></select></label>
+          <label><span>Categoría <small>(color · ícono)</small></span><select id="mapCategory"></select></label>
+          <label id="lblX"><span>Este (X) <em>*</em></span><select id="mapX"></select></label>
+          <label id="lblY"><span>Norte (Y) <em>*</em></span><select id="mapY"></select></label>
+          <label><span>Cota <small>(opcional)</small></span><select id="mapZ"></select></label>
+          <label><span>Descripción <small>(opcional)</small></span><select id="mapDesc"></select></label>
+        </div>
+        <div class="row tight sub-row">
+          <span class="sub grow">Datos adicionales en la ficha del punto</span>
+          <button class="btn ghost sm" id="btnExtraAll">Todas</button>
+          <button class="btn ghost sm" id="btnExtraNone">Ninguna</button>
+        </div>
+        <div id="extraChips" class="chips"></div>
+      </div>
+
+      <div class="card" id="cardCRS" hidden>
+        <h3><b>3</b> Sistema de coordenadas <span class="sum" id="sumCRS"></span></h3>
+        <select id="crsSelect" class="wide"></select>
+        <div id="validation" class="validation"></div>
+      </div>
+
+      <div class="card" id="cardSym" hidden>
+        <h3><b>4</b> Íconos y colores <span class="sum" id="sumSym"></span></h3>
+        <div class="seg" id="symMode">
+          <button data-v="single" class="on">Ícono único</button>
+          <button data-v="category">Por categoría</button>
+        </div>
+        <div id="symSingle">
+          <div class="sub">Ícono</div>
+          <div id="iconGrid" class="icon-grid"></div>
+          <div class="sub">Color</div>
+          <div id="swatches" class="swatches"></div>
+        </div>
+        <div id="symCategory" hidden>
+          <div class="row tight">
+            <span class="sub grow">Paletas rápidas</span>
+            <button class="btn ghost sm" data-preset="auto">Auto</button>
+            <button class="btn ghost sm" data-preset="semaforo">Semáforo</button>
+            <button class="btn ghost sm" data-preset="morado">Morado</button>
+          </div>
+          <div id="catTable" class="cat-table"></div>
+        </div>
+        <div class="grid2 sliders">
+          <label>Tamaño del ícono <output id="oScale">1.0</output><input type="range" id="rScale" min="0.5" max="2" step="0.1" value="1"></label>
+          <label>Tamaño de etiqueta <output id="oLabel">0.8</output><input type="range" id="rLabel" min="0.5" max="1.6" step="0.1" value="0.8"></label>
+        </div>
+        <div class="row wrap">
+          <label class="check"><input type="checkbox" id="chkLabels" checked> Mostrar etiquetas</label>
+          <label class="check">Color etiqueta <input type="color" id="labelColor" value="#ffffff"></label>
+          <label class="check"><input type="checkbox" id="chkUseZ"> Usar cota como altitud</label>
+        </div>
+      </div>
+
+      <div class="card" id="cardPhotos" hidden>
+        <h3><b>5</b> Fotografías <small>(opcional)</small> <span class="sum" id="sumPhotos"></span></h3>
+        <label class="check"><input type="checkbox" id="chkPhotos"> Agregar fotos a cada punto</label>
+        <div id="photoBox" hidden>
+          <div class="hint">Se buscan archivos con el nombre del punto seguido de <b>_1</b>, <b>_2</b>… (p. ej. <b>C-01_1.jpg</b>, <b>C-01_2.jpg</b>); también <b>C-01.jpg</b>.</div>
+          <div class="row" style="margin-top:8px">
+            <button class="btn ghost grow" id="btnPhotoDir"><i data-i="folder"></i> Elegir carpeta de fotos</button>
+            <label class="btn ghost" title="Elegir fotos sueltas"><input type="file" id="filePhotos" accept="image/*" multiple hidden><i data-i="image"></i></label>
+          </div>
+          <input type="file" id="dirPhotos" webkitdirectory multiple hidden>
+          <div id="photoStatus" class="validation"></div>
+          <div class="grid2">
+            <label>Ancho en la ficha
+              <select id="photoWidth"><option value="240">Pequeño (240 px)</option><option value="320" selected>Mediano (320 px)</option><option value="420">Grande (420 px)</option></select>
+            </label>
+            <label class="check end"><input type="checkbox" id="chkPhotoReduce" checked> Reducir fotos (KMZ liviano)</label>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" id="cardSave" hidden>
+        <h3><b>6</b> Guardar</h3>
+        <label class="full">Título en Google Earth<input type="text" id="docName" placeholder="Calicatas – Proyecto"></label>
+        <label class="full">Nombre del archivo
+          <div class="suffix"><input type="text" id="fileName" placeholder="Calicatas"><span>.kmz</span></div>
+        </label>
+        <div class="dest" data-dest></div>
+        <label class="check"><input type="checkbox" id="chkFolders" checked> Agrupar en carpetas por categoría</label>
+        <label class="check"><input type="checkbox" id="chkSplit"> Un KMZ por categoría <small>(nombre_categoría.kmz)</small></label>
+        <button class="btn primary wide big" id="btnExport"><i data-i="kmzOut"></i> Generar KMZ</button>
+        <button class="btn ghost wide" id="btnSendMerge"><i data-i="layers"></i> Enviar a Combinar</button>
+      </div>
+    </section>
+
+    <!-- ============================ LEER KMZ ============================ -->
+    <section id="tab-import" class="pane">
+      <div class="card">
+        <h3><b>1</b> Archivos KMZ / KML</h3>
+        <label class="drop" id="dropImport">
+          <input type="file" id="fileImport" accept=".kmz,.kml" multiple hidden>
+          <i data-i="upload"></i>
+          <span><b>Selecciona</b> o arrastra archivos .kmz / .kml</span>
+        </label>
+        <div id="importList" class="src-list"></div>
+      </div>
+
+      <div class="card" id="cardImpOpts" hidden>
+        <h3><b>2</b> Qué extraer</h3>
+        <div class="row wrap">
+          <label class="pill"><input type="checkbox" class="impType" value="Punto" checked><span><i data-i="pt"></i> Puntos <b id="cPt">0</b></span></label>
+          <label class="pill"><input type="checkbox" class="impType" value="Línea" checked><span><i data-i="line"></i> Líneas <b id="cLn">0</b></span></label>
+          <label class="pill"><input type="checkbox" class="impType" value="Polígono" checked><span><i data-i="poly"></i> Polígonos <b id="cPg">0</b></span></label>
+        </div>
+        <label class="full">Coordenadas UTM de salida<select id="impCRS"></select></label>
+        <label class="full">Vértices de polígonos y líneas
+          <select id="vertexLayout">
+            <option value="inline">Debajo de cada elemento (misma hoja, con lados)</option>
+            <option value="sheet">En una hoja aparte</option>
+            <option value="none">No incluir (solo centroide, área y perímetro)</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="chkImpData" checked> Incluir descripción y datos de cada elemento</label>
+        <div class="sub">Destino</div>
+        <div class="seg" id="impTarget">
+          <button data-v="new" class="on">Hoja nueva</button>
+          <button data-v="cell">Desde la celda activa</button>
+        </div>
+        <div class="preview" id="impPreview"></div>
+        <button class="btn primary wide big" id="btnInsert"><i data-i="table"></i> Insertar en Excel</button>
+        <button class="btn ghost wide" id="btnImpToMerge"><i data-i="layers"></i> Enviar a Combinar</button>
+      </div>
+    </section>
+
+    <!-- ============================ COMBINAR ============================ -->
+    <section id="tab-merge" class="pane">
+      <div class="card">
+        <h3><b>1</b> Capas a combinar</h3>
+        <div class="row">
+          <button class="btn ghost grow" id="btnMergeSel"><i data-i="table"></i> + Selección Excel</button>
+          <label class="btn ghost grow"><input type="file" id="fileMerge" accept=".kmz,.kml" multiple hidden><i data-i="plus"></i> + KMZ / KML</label>
+        </div>
+        <div class="hint">La selección de Excel usa las columnas, sistema, íconos y fotos de la pestaña Exportar.</div>
+        <div id="mergeList" class="src-list"></div>
+      </div>
+
+      <div class="card" id="cardMergeOpts" hidden>
+        <h3><b>2</b> Estilo y salida</h3>
+        <label class="check"><input type="checkbox" id="chkRestyle" checked> Dar estilo propio a los polígonos</label>
+        <div id="restyleBox" class="grid2">
+          <label>Color<span class="color-pair"><input type="color" id="polyColor" value="#4B2E83"><input type="text" id="polyHex" maxlength="7" class="hex"></span></label>
+          <label>Grosor de borde <output id="oWidth">3</output><input type="range" id="rWidth" min="1" max="8" step="0.5" value="3"></label>
+          <label>Relleno <output id="oAlpha">25%</output><input type="range" id="rAlpha" min="0" max="1" step="0.05" value="0.25"></label>
+          <label class="check end"><input type="checkbox" id="chkLines"> Aplicar a líneas</label>
+        </div>
+        <label class="full">Título en Google Earth<input type="text" id="mDocName" placeholder="Calicatas y cantera"></label>
+        <label class="full">Nombre del archivo
+          <div class="suffix"><input type="text" id="mFileName" placeholder="Combinado"><span>.kmz</span></div>
+        </label>
+        <div class="dest" data-dest></div>
+        <button class="btn primary wide big" id="btnMerge"><i data-i="layers"></i> Combinar y guardar KMZ</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <label class="check" id="floatPref" hidden><input type="checkbox" id="chkFloatAlways"> Abrir siempre en ventana flotante</label>
+    <div>GeoKMZ v<span id="ver"></span></div>
+  </footer>
+
+  <div id="floatCover" class="cover" hidden>
+    <div class="box">
+      <i data-i="float"></i>
+      <b>GeoKMZ está en la ventana flotante</b>
+      <span>Mantén este panel abierto mientras la usas; puedes dejarlo angosto.</span>
+      <button class="btn primary" id="btnBackDock">Volver al panel</button>
+    </div>
+  </div>
+  <div id="toast" class="toast" role="status"></div>
+  <div id="busy" class="busy" hidden><div class="spinner"></div><div id="busyMsg">Procesando…</div></div>
+  <div id="modal" class="modal" hidden><div class="box"><div id="modalMsg"></div><div id="modalBtns" class="row end"></div></div></div>
+
+  <script src="taskpane.js"></script>
+</body>
+</html>
