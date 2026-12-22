@@ -36,6 +36,10 @@
   <main>
     <!-- ============================ EXPORTAR ============================ -->
     <section id="tab-export" class="pane active">
+      <div class="dest-bar">
+        <span>Exportar a</span>
+        <div class="seg" id="expDest"><button data-v="kmz" class="on"><i data-i="globe"></i> Google Earth</button><button data-v="cad"><i data-i="cad"></i> Civil 3D</button></div>
+      </div>
       <div class="card" id="cardSource">
         <h3><b>1</b> Datos de origen <span class="sum" id="sumSource"></span></h3>
         <div class="row">
@@ -101,6 +105,36 @@
           <div id="reviewList" class="review"></div>
           <div class="hint">Desmarca una calicata para dejarla fuera del KMZ. Clic en el nombre para ir a sus filas en Excel.</div>
         </div>
+      </div>
+
+      <div class="card" id="cardCad" hidden>
+        <h3><b>4</b> Civil 3D <span class="sum" id="sumCad"></span></h3>
+        <div class="link-box" id="cadLink"></div>
+        <label class="full">Dibujo de destino
+          <select id="cadTarget"></select>
+        </label>
+        <div class="sub">Tipo de punto</div>
+        <div class="seg" id="cadType"><button data-v="cogo" class="on">Punto COGO</button><button data-v="autocad">Punto de AutoCAD</button></div>
+        <div class="sub">Símbolo</div>
+        <div id="cadSym" class="icon-grid sym"></div>
+        <div class="grid2">
+          <label>Tamaño del símbolo (m)<input type="number" id="cadSize" min="0.05" step="0.1" value="1"></label>
+          <label>Altura del texto (m)<input type="number" id="cadTextH" min="0.05" step="0.1" value="1"></label>
+        </div>
+        <div class="sub">Capas <small>(se crean si no existen)</small></div>
+        <div class="layer" data-layer="pts">
+          <div class="lname"><span class="ltag">Calicatas</span><input type="text" class="lnm" maxlength="60"><input type="color" class="lcol" title="Color"></div>
+          <div class="lprops"><label>Grosor<select class="llw"></select></label><label>Tipo de línea<select class="llt"></select></label></div>
+        </div>
+        <div class="layer" data-layer="txt">
+          <div class="lname"><span class="ltag">Texto</span><input type="text" class="lnm" maxlength="60"><input type="color" class="lcol" title="Color"></div>
+          <div class="lprops"><label>Grosor<select class="llw"></select></label><label>Tipo de línea<select class="llt"></select></label></div>
+        </div>
+        <label class="full" id="lblGroup">Grupo de puntos <small>(COGO)</small><input type="text" id="cadGroup" placeholder="Nombre de la exportación"></label>
+        <div class="hint" id="cadNumHint"></div>
+        <button class="btn primary wide big" id="btnCadSend"><i data-i="cad"></i> Enviar a Civil 3D</button>
+        <button class="btn ghost wide" id="btnCadFile"><i data-i="file"></i> Guardar archivo para GEOPUNTOS</button>
+        <div id="cadResult" class="validation"></div>
       </div>
 
       <div class="card" id="cardSym" hidden>

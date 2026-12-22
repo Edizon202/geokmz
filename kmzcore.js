@@ -1234,7 +1234,7 @@
   }
 
   return {
-    VERSION: '1.2.0', BRAND, CRS, getCRS, toLonLat, toUTM, zoneFromLon, parseNumber, parseGeo,
+    VERSION: '1.3.0', BRAND, CRS, getCRS, toLonLat, toUTM, zoneFromLon, parseNumber, parseGeo,
     kmlColor, fromKmlColor, shade, safeFileName, esc,
     ICONS, iconSVG, guessIcon, guessColor, PALETTE, SEMAFORO,
     detectTable, detectColumns, analyzeColumns, groupRows, nameKey, preparePoints, checkPoints, categoriesOf, strataHTML, buildPointsKML, buildPointsKMZ, packKMZ,

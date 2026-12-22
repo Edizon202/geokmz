@@ -36,7 +36,8 @@
     float: sv('<rect x="3" y="7" width="14" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/>'),
     dock: sv('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>'),
     image: sv('<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/>'),
-    globe: sv('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>')
+    globe: sv('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>'),
+    cad: sv('<path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="5"/><path d="m9.5 9.5 5 5M14.5 9.5l-5 5"/>')
   };
   function paintIcons(root) {
     $$('[data-i]', root || document).forEach(e => { if (!e.dataset.p) { e.innerHTML = ICO[e.dataset.i] || ''; e.dataset.p = 1; } });
@@ -49,7 +50,9 @@
     crsId: 'WGS84_18S', mode: 'single', icon: 'calicata', color: K.BRAND, scale: 1, labels: true, labelColor: '#ffffff',
     labelScale: 0.8, useZ: false, folders: true, split: false, cats: {}, impCRS: 'AUTO', impVertices: true, impData: true,
     impTarget: 'new', restyle: true, polyColor: K.BRAND, polyAlpha: 0.25, lineWidth: 3, applyLines: false, hdrMode: 'auto',
-    vertexLayout: 'inline', float: false, photos: false, photoReduce: true, photoWidth: 320, dupTol: 1, revFilter: 'obs', impStrata: true
+    vertexLayout: 'inline', float: false, photos: false, photoReduce: true, photoWidth: 320, dupTol: 1, revFilter: 'obs', impStrata: true,
+    dest: 'kmz', cadType: 'cogo', cadSym: 'circulo_x', cadSize: 1, cadTextH: 1, cadTarget: 'activo',
+    cadLayers: { pts: { name: 'GEOKMZ-CALICATAS', color: '#7030A0', lw: 0.3, lt: 'Continuous' }, txt: { name: 'GEOKMZ-TEXTO', color: '#000000', lw: 0.18, lt: 'Continuous' } }
   };
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { /* sin almacenamiento */ }
@@ -481,7 +484,9 @@
       $('#fileName').value = K.safeFileName(base, 'Calicatas');
       if (!$('#docName').value) $('#docName').value = base;
     }
-    ['#cardColumns', '#cardCRS', '#cardSym', '#cardPhotos', '#cardSave'].forEach(x => { $(x).hidden = false; });
+    ['#cardColumns', '#cardCRS'].forEach(x => { $(x).hidden = false; });
+    $('#cadGroup').value = '';
+    applyDest();
     $('#cardSource').classList.add('collapsed');
     recompute();
     if (S.photoIndex) matchPhotos();
@@ -621,6 +626,7 @@
     renderColSummary();
     drawExport();
     if (S.photoIndex) matchPhotos();
+    if (S.cfg.dest === 'cad') renderCadNumHint();
   }
 
   /** ¿La calicata va en el KMZ? (las que tienen error quedan fuera salvo que se marquen) */
@@ -671,7 +677,7 @@
     }).join('') + (list.length > 400 ? `<div class="rv-empty">… y ${list.length - 400} más</div>` : '');
     $$('.rv', box).forEach(row => {
       const p = pts[+row.dataset.i];
-      $('input', row).onchange = (e) => { setIncluded(p, e.target.checked); row.classList.toggle('off', !e.target.checked); renderValidation(); if (S.photoIndex) matchPhotos(); };
+      $('input', row).onchange = (e) => { setIncluded(p, e.target.checked); row.classList.toggle('off', !e.target.checked); renderValidation(); if (S.photoIndex) matchPhotos(); if (S.cfg.dest === 'cad') renderCadNumHint(); };
       $('.nm', row).onclick = () => guard(() => gotoRows(p));
     });
   }
@@ -900,6 +906,293 @@
       out.push(Object.assign({}, p, { photos }));
     }
     return { points: out, files };
+  }
+
+  /* ================================================================== *
+   *  EXPORTAR → CIVIL 3D (enlace con GeoCAD por carpeta compartida)
+   * ================================================================== */
+  const CAD_SYMS = [
+    { id: 'circulo_x', name: 'Círculo con equis', b: 'x', f: 'c' },
+    { id: 'circulo_cruz', name: 'Círculo con cruz', b: '+', f: 'c' },
+    { id: 'circulo_punto', name: 'Círculo con punto', b: '.', f: 'c' },
+    { id: 'circulo', name: 'Círculo', b: '', f: 'c' },
+    { id: 'cuadro_x', name: 'Cuadrado con equis', b: 'x', f: 's' },
+    { id: 'cuadro_cruz', name: 'Cuadrado con cruz', b: '+', f: 's' },
+    { id: 'cuadro', name: 'Cuadrado', b: '', f: 's' },
+    { id: 'circulo_cuadro_x', name: 'Círculo y cuadrado con equis', b: 'x', f: 'cs' },
+    { id: 'x', name: 'Equis', b: 'x', f: '' },
+    { id: 'cruz', name: 'Cruz', b: '+', f: '' },
+    { id: 'punto', name: 'Punto', b: '.', f: '' }
+  ];
+  const LWS = [[-3, 'Por defecto'], [0, '0.00 mm'], [0.05, '0.05 mm'], [0.09, '0.09 mm'], [0.13, '0.13 mm'], [0.15, '0.15 mm'], [0.18, '0.18 mm'],
+    [0.2, '0.20 mm'], [0.25, '0.25 mm'], [0.3, '0.30 mm'], [0.35, '0.35 mm'], [0.4, '0.40 mm'], [0.5, '0.50 mm'], [0.6, '0.60 mm'],
+    [0.7, '0.70 mm'], [0.8, '0.80 mm'], [1, '1.00 mm'], [1.2, '1.20 mm'], [1.4, '1.40 mm'], [2, '2.00 mm']];
+  const LTS = [['Continuous', 'Continua'], ['DASHED', 'Discontinua (DASHED)'], ['HIDDEN', 'Oculta (HIDDEN)'], ['CENTER', 'Eje (CENTER)'],
+    ['DASHDOT', 'Trazo y punto (DASHDOT)'], ['DOT', 'Puntos (DOT)'], ['PHANTOM', 'Fantasma (PHANTOM)'], ['BORDER', 'Borde (BORDER)']];
+
+  function cadSymSVG(id, size, color) {
+    const s = CAD_SYMS.find(x => x.id === id) || CAD_SYMS[0];
+    const c = color || '#4B2E83', w = 2.2;
+    let g = '';
+    if (s.f.includes('s')) g += `<rect x="5" y="5" width="22" height="22" fill="none" stroke="${c}" stroke-width="${w}"/>`;
+    if (s.f.includes('c')) g += `<circle cx="16" cy="16" r="${s.f === 'cs' ? 9 : 11}" fill="none" stroke="${c}" stroke-width="${w}"/>`;
+    if (s.b === 'x') g += `<path d="M8 8 24 24M24 8 8 24" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/>`;
+    if (s.b === '+') g += `<path d="M16 5v22M5 16h22" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/>`;
+    if (s.b === '.') g += `<circle cx="16" cy="16" r="2.6" fill="${c}"/>`;
+    return `<svg viewBox="0 0 32 32" width="${size}" height="${size}">${g}</svg>`;
+  }
+
+  function cadCfg() {
+    const d = DEF.cadLayers;
+    S.cfg.cadLayers = S.cfg.cadLayers || JSON.parse(JSON.stringify(d));
+    ['pts', 'txt'].forEach(k => {
+      const L = S.cfg.cadLayers[k] = S.cfg.cadLayers[k] || {};
+      Object.keys(d[k]).forEach(key => { if (L[key] === undefined || L[key] === null || L[key] === '') L[key] = d[k][key]; });
+    });
+    return S.cfg;
+  }
+
+  function setDest(v) {
+    S.cfg.dest = v === 'cad' ? 'cad' : 'kmz'; persist();
+    $$('#expDest button').forEach(b => b.classList.toggle('on', b.dataset.v === S.cfg.dest));
+    applyDest();
+  }
+  function applyDest() {
+    const cad = S.cfg.dest === 'cad', has = !!S.table;
+    $('#cardSym').hidden = !has || cad;
+    $('#cardPhotos').hidden = !has || cad;
+    $('#cardSave').hidden = !has || cad;
+    $('#cardCad').hidden = !has || !cad;
+    $('#sumSource').title = '';
+    if (cad) { renderCad(); startCadPoll(); } else stopCadPoll();
+  }
+
+  function renderCad() {
+    const c = cadCfg();
+    $$('#cadType button').forEach(b => b.classList.toggle('on', b.dataset.v === c.cadType));
+    $('#lblGroup').hidden = c.cadType !== 'cogo';
+    $('#cadSym').innerHTML = CAD_SYMS.map(s => `<button data-k="${s.id}" title="${esc(s.name)}" class="${s.id === c.cadSym ? 'on' : ''}">${cadSymSVG(s.id, 26, c.cadLayers.pts.color === '#000000' ? '#23212A' : c.cadLayers.pts.color)}</button>`).join('');
+    $$('#cadSym button').forEach(b => b.onclick = () => { S.cfg.cadSym = b.dataset.k; persist(); renderCad(); });
+    $('#cadSize').value = c.cadSize; $('#cadTextH').value = c.cadTextH;
+    $$('#cardCad .layer').forEach(box => {
+      const L = c.cadLayers[box.dataset.layer];
+      const nm = $('.lnm', box), col = $('.lcol', box), lw = $('.llw', box), lt = $('.llt', box);
+      if (!lw.options.length) {
+        lw.innerHTML = LWS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
+        lt.innerHTML = LTS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
+      }
+      nm.value = L.name; col.value = L.color; lw.value = String(L.lw); lt.value = L.lt;
+      const upd = () => {
+        L.name = nm.value.trim() || (box.dataset.layer === 'pts' ? 'GEOKMZ-CALICATAS' : 'GEOKMZ-TEXTO');
+        L.color = col.value; L.lw = +lw.value; L.lt = lt.value; persist();
+        if (box.dataset.layer === 'pts') renderCadSymOnly();
+      };
+      nm.onchange = upd; col.oninput = upd; lw.onchange = upd; lt.onchange = upd;
+    });
+    if (!$('#cadGroup').value) $('#cadGroup').value = defaultCadName();
+    renderCadNumHint();
+    renderCadLink();
+  }
+  function renderCadSymOnly() {
+    const c = cadCfg(), col = c.cadLayers.pts.color === '#000000' ? '#23212A' : c.cadLayers.pts.color;
+    $$('#cadSym button').forEach(b => { b.innerHTML = cadSymSVG(b.dataset.k, 26, col); });
+  }
+  function defaultCadName() {
+    const t = S.table;
+    const base = $('#docName').value.trim() || $('#fileName').value.trim() ||
+      (t && (t.src.startsWith('t:') || t.src.startsWith('n:')) ? t.src.slice(2) : (t && t.sheet) || 'Calicatas');
+    return base;
+  }
+  function renderCadNumHint() {
+    const n = exportPoints().length;
+    const unit = S.group ? 'calicatas' : 'puntos';
+    $('#cadNumHint').innerHTML = n ? `Se enviarán <b>${n}</b> ${unit}, numerados del <b>1</b> al <b>${n}</b>, con su descripción tal cual (p. ej. <b>${esc(exportPoints()[0].name)}</b>). Sin cota → 0.` : 'No hay puntos para enviar.';
+    $('#btnCadSend').disabled = !n; $('#btnCadFile').disabled = !n;
+    $('#sumCad').textContent = n ? `${n} ${unit}` : '';
+  }
+
+  /* ---------- carpeta de enlace ---------- */
+  const ESTADO = 'geocad_estado.json';
+  S.cad = { dir: null, perm: 'none', estado: null, timer: null };
+  async function cadPerm(request) {
+    const d = S.cad.dir; if (!d) return 'none';
+    try {
+      let p = await d.queryPermission({ mode: 'readwrite' });
+      if (p !== 'granted' && request) p = await d.requestPermission({ mode: 'readwrite' });
+      return p;
+    } catch (e) { return 'denied'; }
+  }
+  async function pickCadDir() {
+    if (typeof window.showDirectoryPicker !== 'function') throw new Error('Este Excel no permite elegir carpetas. Usa «Guardar archivo para GEOPUNTOS».');
+    const d = await window.showDirectoryPicker({ id: 'geokmz-civil3d', mode: 'readwrite', startIn: 'documents' });
+    S.cad.dir = d;
+    try { await IDB.set('cadDir', d); } catch (e) { /* */ }
+    await refreshEstado();
+    if (!S.cad.estado) toast(`Carpeta <b>${esc(d.name)}</b> elegida. Si Civil 3D está abierto con GeoCAD, debe ser la carpeta <b>GeoKMZ-Civil3D</b> de tu usuario: <b>C:\\Users\\(usuario)\\GeoKMZ-Civil3D</b> (comando GEOENLACE en Civil 3D).`, 'warn', 9000);
+  }
+  async function readJSON(name) {
+    const fh = await S.cad.dir.getFileHandle(name);
+    const f = await fh.getFile();
+    return { data: JSON.parse(await f.text()), mtime: f.lastModified };
+  }
+  async function refreshEstado() {
+    S.cad.perm = await cadPerm(false);
+    if (S.cad.perm !== 'granted') { S.cad.estado = null; renderCadLink(); return; }
+    try {
+      const { data } = await readJSON(ESTADO);
+      const t = Date.parse(data.latido || '');
+      data.vivo = isFinite(t) && (Date.now() - t) < 30000;
+      S.cad.estado = data;
+    } catch (e) { S.cad.estado = null; }
+    renderCadLink();
+  }
+  function startCadPoll() { if (!S.cad.timer) { refreshEstado(); S.cad.timer = setInterval(() => { if (!document.hidden) refreshEstado(); }, 4000); } }
+  function stopCadPoll() { if (S.cad.timer) { clearInterval(S.cad.timer); S.cad.timer = null; } }
+
+  function renderCadLink() {
+    const box = $('#cadLink'); if (!box) return;
+    const e = S.cad.estado, d = S.cad.dir;
+    let cls = '', title, sub, btn;
+    if (!d) { title = 'Sin carpeta de enlace'; sub = 'Elige la carpeta <b>C:\\Users\\(usuario)\\GeoKMZ-Civil3D</b> (la crea GeoCAD al abrir Civil 3D).'; btn = 'Elegir carpeta'; }
+    else if (S.cad.perm !== 'granted') { cls = 'warn'; title = d.name; sub = 'Excel necesita permiso para usar la carpeta.'; btn = 'Permitir'; }
+    else if (e && e.vivo) {
+      cls = 'ok'; title = `Conectado · ${esc(e.producto || 'Civil 3D')}`;
+      sub = `${esc(d.name)} · GeoCAD ${esc(e.version || '')} · ${e.dibujos ? e.dibujos.length : 0} dibujo(s) abierto(s)`; btn = 'Cambiar';
+    } else if (e) { cls = 'warn'; title = 'Civil 3D no responde'; sub = `${esc(d.name)} · ábrelo (con GeoCAD) para enviar.`; btn = 'Cambiar'; }
+    else { cls = 'warn'; title = 'Civil 3D cerrado o carpeta equivocada'; sub = `${esc(d.name)} · no se encontró ${ESTADO}. Abre Civil 3D o elige la carpeta GeoKMZ-Civil3D.`; btn = 'Cambiar'; }
+    box.className = 'link-box ' + cls;
+    box.innerHTML = `<span class="dot"></span><div class="txt"><b>${title}</b>${sub}</div><button class="btn ghost sm" id="btnCadDir">${btn}</button>`;
+    $('#btnCadDir').onclick = () => guard(async () => {
+      if (S.cad.dir && S.cad.perm !== 'granted') { await cadPerm(true); await refreshEstado(); }
+      else await pickCadDir();
+    });
+    renderCadTargets();
+  }
+
+  function renderCadTargets() {
+    const sel = $('#cadTarget'); if (!sel) return;
+    const cur = sel.value || S.cfg.cadTarget || 'activo';
+    const e = S.cad.estado && S.cad.estado.vivo ? S.cad.estado : null;
+    const act = e && e.dibujos ? e.dibujos.find(x => x.activo) : null;
+    let h = `<option value="activo">Dibujo activo${act ? ': ' + esc(act.nombre) : ''}</option>`;
+    if (e && e.dibujos) e.dibujos.filter(x => !x.activo).forEach(x => { h += `<option value="abierto|${esc(x.ruta)}">Abierto: ${esc(x.nombre)}</option>`; });
+    h += '<option value="archivo">Buscar archivo DWG… (se elige en Civil 3D)</option>';
+    sel.innerHTML = h;
+    sel.value = [...sel.options].some(o => o.value === cur) ? cur : 'activo';
+    const sys = act && act.sistema ? act.sistema : '';
+    sel.title = sys;
+  }
+
+  /* ---------- pedido ---------- */
+  function buildPedido(destino) {
+    const c = cadCfg();
+    const pts = exportPoints();
+    if (!pts.length) throw new Error('No hay puntos para enviar.');
+    const crs = S.cfg.crsId;
+    let sistema = K.getCRS(crs).label, crsId = crs, conv = null;
+    if (crs === 'GEO') {
+      const lon = pts.map(p => p.lon).sort((a, b) => a - b)[pts.length >> 1];
+      const zone = K.zoneFromLon(lon);
+      crsId = `WGS84_${zone}S`; sistema = `WGS 84 / UTM ${zone}S (convertido de geográficas)`;
+      conv = (p) => K.toUTM(p.lon, p.lat, 'AUTO', zone);
+    }
+    const L = (k) => ({ nombre: c.cadLayers[k].name, color: c.cadLayers[k].color, grosor: c.cadLayers[k].lw, tipoLinea: c.cadLayers[k].lt });
+    const id = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14) + '_' + Math.random().toString(36).slice(2, 6);
+    return {
+      id, origen: 'GeoKMZ ' + K.VERSION, tipo: c.cadType, destino,
+      nombre: ($('#cadGroup').value.trim() || defaultCadName()),
+      sistema, crsId, simbolo: c.cadSym,
+      tamano: Math.max(0.01, +$('#cadSize').value || 1), alturaTexto: Math.max(0.01, +$('#cadTextH').value || 1),
+      capaPuntos: L('pts'), capaTexto: L('txt'), estiloTexto: 'Arial',
+      puntos: pts.map((p, i) => {
+        const u = conv ? conv(p) : { e: p.x, n: p.y };
+        return { n: i + 1, este: +u.e.toFixed(4), norte: +u.n.toFixed(4), cota: p.z == null ? 0 : +(+p.z).toFixed(3), desc: p.name };
+      })
+    };
+  }
+  function targetDestino() {
+    const v = $('#cadTarget').value || 'activo';
+    S.cfg.cadTarget = v.startsWith('abierto|') ? 'activo' : v; persist();
+    if (v.startsWith('abierto|')) return { modo: 'abierto', dibujo: v.slice(8) };
+    return { modo: v === 'archivo' ? 'archivo' : 'activo' };
+  }
+  async function confirmObs() {
+    const obs = exportPoints().filter(p => p.status !== 'ok');
+    if (!obs.length || S.warnAck) return true;
+    const errN = obs.filter(p => p.status === 'err').length;
+    const a = await ask(`<b>${obs.length}</b> ${S.group ? 'calicata(s)' : 'punto(s)'} incluidas tienen observaciones` +
+      (errN ? ` (<b>${errN}</b> con error)` : '') + ` en sus coordenadas:<br><span class="hint">${obs.slice(0, 8).map(p => esc(p.name)).join(', ')}${obs.length > 8 ? '…' : ''}</span>`,
+      [{ v: 'rev', t: 'Revisar' }, { v: 'go', t: 'Continuar', primary: true }]);
+    if (a !== 'go') { const c = $('#cardCRS'); c.classList.remove('collapsed'); c.scrollIntoView({ behavior: 'smooth' }); S.cfg.revFilter = 'obs'; renderReview(); return false; }
+    S.warnAck = true; return true;
+  }
+
+  async function doCadSend() {
+    if (!S.cad.dir) { await pickCadDir(); if (!S.cad.dir) return; }
+    if ((await cadPerm(true)) !== 'granted') throw new Error('Sin permiso para usar la carpeta de enlace.');
+    await refreshEstado();
+    if (!(await confirmObs())) return;
+    if (!S.cad.estado || !S.cad.estado.vivo) {
+      const a = await ask('<b>Civil 3D no responde</b> en la carpeta de enlace.<br>Abre Civil 3D 2027 (con GeoCAD) y vuelve a intentar. Si envías ahora, el pedido quedará en la carpeta y se insertará cuando Civil 3D lo lea (hasta 30 min).',
+        [{ v: 'no', t: 'Cancelar' }, { v: 'yes', t: 'Enviar igual', primary: true }]);
+      if (a !== 'yes') return;
+    }
+    const destino = targetDestino();
+    const ped = buildPedido(destino);
+    const fname = `pedido_${ped.id}.json`;
+    // Se escribe con otro nombre y luego se renombra: así GeoCAD nunca ve un pedido a medias
+    // y no hay carrera si lo procesa (y lo borra) justo al cerrarse el archivo.
+    let closeErr = null;
+    const tmpName = `envio_${ped.id}.tmp`;
+    const fh = await S.cad.dir.getFileHandle(typeof FileSystemFileHandle !== 'undefined' && 'move' in FileSystemFileHandle.prototype ? tmpName : fname, { create: true });
+    const w = await fh.createWritable();
+    await w.write(JSON.stringify(ped, null, 1));
+    try { await w.close(); } catch (e) { closeErr = e; }
+    if (fh.name === tmpName) {
+      try { await fh.move(fname); }
+      catch (e) {
+        // Sin renombrar: copiar al nombre final
+        try {
+          const fh2 = await S.cad.dir.getFileHandle(fname, { create: true });
+          const w2 = await fh2.createWritable(); await w2.write(JSON.stringify(ped, null, 1));
+          try { await w2.close(); } catch (e2) { closeErr = e2; }
+          try { await S.cad.dir.removeEntry(tmpName); } catch (e3) { /* */ }
+        } catch (e4) { throw e4; }
+      }
+    }
+    $('#cadResult').innerHTML = '';
+    busy(destino.modo === 'archivo' ? 'Elige el dibujo en Civil 3D…' : 'Enviando a Civil 3D…');
+    const limit = Date.now() + (destino.modo === 'archivo' ? 300000 : 90000);
+    let resp = null;
+    while (Date.now() < limit) {
+      await new Promise(r => setTimeout(r, 700));
+      try { resp = (await readJSON(`respuesta_${ped.id}.json`)).data; break; } catch (e) { /* aún no */ }
+    }
+    idle();
+    if (!resp && closeErr) throw new Error('No se pudo escribir el pedido en la carpeta de enlace: ' + (closeErr.message || closeErr));
+    if (!resp) {
+      $('#cadResult').innerHTML = `<div class="vmsg warn">${ICO.warn}<div>Civil 3D no respondió todavía. El pedido sigue en la carpeta y se insertará cuando Civil 3D esté libre (no debe tener un comando en curso).</div></div>`;
+      return;
+    }
+    try { await S.cad.dir.removeEntry(`respuesta_${ped.id}.json`); } catch (e) { /* */ }
+    showCadResult(resp);
+    refreshEstado();
+  }
+  function showCadResult(r) {
+    const av = (r.avisos || []).map(a => `<li>${esc(a)}</li>`).join('');
+    const rango = r.primerNumero ? ` · números ${r.primerNumero}–${r.ultimoNumero}` : '';
+    $('#cadResult').innerHTML = r.ok
+      ? `<div class="vmsg ok">${ICO.ok}<div><b>${esc(r.mensaje || 'Listo')}</b>${esc(rango)}${av ? `<ul>${av}</ul>` : ''}</div></div>`
+      : `<div class="vmsg err">${ICO.err}<div><b>No se insertaron los puntos.</b> ${esc(r.mensaje || '')}${av ? `<ul>${av}</ul>` : ''}</div></div>`;
+    toast(r.ok ? esc(r.mensaje || 'Puntos insertados en Civil 3D') : 'Civil 3D: ' + esc(r.mensaje || 'error'), r.ok ? 'ok' : 'err', 7000);
+  }
+  async function doCadFile() {
+    if (!(await confirmObs())) return;
+    const ped = buildPedido({ modo: 'activo' });
+    const bytes = new TextEncoder().encode(JSON.stringify(ped, null, 1));
+    const name = K.safeFileName(ped.nombre, 'Calicatas') + '.geokmz.json';
+    const where = await saveBytes(bytes, name);
+    if (where) toast(`Archivo guardado: <b>${esc(where)}</b>. En Civil 3D usa <b>GEOPUNTOS</b> (pestaña GeoCAD › Importar puntos).`, 'ok', 8000);
   }
 
   async function doExport() {
@@ -1243,6 +1536,17 @@
     $('#chkLines').checked = S.cfg.applyLines; $('#chkLines').onchange = (e) => { S.cfg.applyLines = e.target.checked; persist(); };
     $('#btnMerge').onclick = () => guard(doMerge);
     $('#mFileName').oninput = () => { S.mergeNameTouched = !!$('#mFileName').value.trim(); };
+
+    // Destino: Google Earth o Civil 3D
+    cadCfg();
+    $$('#expDest button').forEach(b => { b.classList.toggle('on', b.dataset.v === S.cfg.dest); b.onclick = () => setDest(b.dataset.v); });
+    $$('#cadType button').forEach(b => b.onclick = () => { S.cfg.cadType = b.dataset.v; persist(); renderCad(); });
+    $('#cadSize').onchange = (e) => { S.cfg.cadSize = Math.max(0.01, +e.target.value || 1); persist(); };
+    $('#cadTextH').onchange = (e) => { S.cfg.cadTextH = Math.max(0.01, +e.target.value || 1); persist(); };
+    $('#btnCadSend').onclick = () => guard(doCadSend);
+    $('#btnCadFile').onclick = () => guard(doCadFile);
+    IDB.get('cadDir').then(h => { if (h) { S.cad.dir = h; if (S.cfg.dest === 'cad') refreshEstado(); } }).catch(() => { /* */ });
+    applyDest();
 
     // Carpeta recordada
     renderDest();
