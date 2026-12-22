@@ -290,7 +290,12 @@
     else {
       dataStart = -1;
       for (let i = 0; i < nrow; i++) {
-        if (isCoordRow(V[i]) && (i + 1 >= nrow || isCoordRow(V[i + 1]) || rowBlank(V[i + 1]))) { dataStart = i; break; }
+        if (!isCoordRow(V[i])) continue;
+        // otra fila con coordenadas poco después (en tablas por estrato hay filas sin coordenadas entre medio)
+        let more = i + 1 >= nrow;
+        for (let k = i + 1; k < Math.min(nrow, i + 12) && !more; k++) more = isCoordRow(V[k]);
+        if (!more) { more = true; for (let k = i + 12; k < nrow; k++) if (isCoordRow(V[k])) { more = false; break; } } // un solo punto en la tabla
+        if (more) { dataStart = i; break; }
       }
       if (dataStart < 0) { dataStart = nrow > 1 ? 1 : 0; hdr = nrow > 1 ? [0] : []; }
       else {
@@ -376,61 +381,257 @@
 
   /* ------------------------------------------------------------------ *
    *  Preparación de puntos desde la tabla de Excel
+   *  (una fila por punto, o tabla bruta con una fila por estrato)
    * ------------------------------------------------------------------ */
+  function nameKey(s) {
+    return String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, '');
+  }
+  function cellTxt(trow, j) { return j >= 0 && trow ? String(trow[j] == null ? '' : trow[j]).replace(/\s+/g, ' ').trim() : ''; }
+
+  /** Agrupa las filas por nombre; las filas sin nombre (celdas combinadas) pertenecen a la anterior */
+  function groupRows(table, nameCol) {
+    const txt = table.text || table.rows;
+    const groups = [], byKey = new Map();
+    let cur = null, orphans = [];
+    table.rows.forEach((row, i) => {
+      const nm = cellTxt(txt[i] || row, nameCol);
+      if (!nm) { if (cur) cur.idx.push(i); else orphans.push(i); return; }
+      const k = nameKey(nm);
+      let g = byKey.get(k);
+      if (!g) { g = { key: k, name: nm, idx: [] }; byKey.set(k, g); groups.push(g); }
+      else if (g !== cur) g.split = true; // la misma calicata aparece separada en la tabla
+      g.idx.push(i); cur = g;
+    });
+    return { groups, orphans };
+  }
+
   /**
-   * table: {headers:[], rows:[[...]] (valores), text:[[...]] (texto mostrado, opcional)}
-   * map: {name,x,y,z,category,description, extra:[índices]}
+   * Analiza una tabla bruta: ¿hay calicatas repetidas (una fila por estrato)?
+   * Clasifica cada columna como dato de la calicata (constante dentro de cada una)
+   * o dato por estrato (cambia entre filas de la misma calicata).
    */
-  function preparePoints(table, map, crsId) {
-    const pts = [], errors = [], warnings = [];
+  function analyzeColumns(table, nameCol) {
+    const txt = table.text || table.rows;
+    const ncol = table.headers.length;
+    const { groups, orphans } = groupRows(table, nameCol);
+    const multi = groups.filter(g => g.idx.length > 1).length;
+    const levels = [];
+    for (let j = 0; j < ncol; j++) {
+      if (j === nameCol) { levels.push('name'); continue; }
+      let any = false, varies = false;
+      for (const g of groups) {
+        const vals = new Set();
+        g.idx.forEach(i => { const v = cellTxt(txt[i], j); if (v) { vals.add(v.toLowerCase()); any = true; } });
+        if (vals.size > 1) { varies = true; break; }
+      }
+      levels.push(!any ? 'empty' : varies ? 'estrato' : 'calicata');
+    }
+    return { groups: groups.length, rows: table.rows.length, multi, orphans: orphans.length, levels,
+      grouped: groups.length > 0 && (multi > 0) };
+  }
+
+  /**
+   * table: {headers:[], rows:[[...]] (valores), text:[[...]] (texto mostrado), rowNumbers:[]}
+   * map:   {name,x,y,z,category,description, extra:[índices ficha], strata:[índices por estrato]}
+   * opts:  {group:bool}
+   * Devuelve {points, errors, warnings, info}
+   *  point = {row, rows:[filas Excel], name, x, y, lon, lat, z, category, description, fields, strata:{head, rows, rowNums}}
+   */
+  function preparePoints(table, map, crsId, opts) {
+    const o = opts || {};
+    const pts = [], errors = [], warnings = [], info = [];
     const isGeo = crsId === 'GEO';
     const txt = table.text || table.rows;
+    const rowNo = (i) => table.rowNumbers ? table.rowNumbers[i] : (table.firstRow || 1) + i;
+    const strata = (map.strata || []).filter(j => j >= 0 && j !== map.x && j !== map.y && j !== map.name);
+    const extra = (map.extra || []).filter(j => j >= 0 && j !== map.x && j !== map.y && j !== map.name && !strata.includes(j));
     let swapped = 0;
-    table.rows.forEach((row, i) => {
-      const trow = txt[i] || row;
-      if (row.every(isBlank)) return;
-      const excelRow = table.rowNumbers ? table.rowNumbers[i] : (table.firstRow || 1) + i;
-      const name = map.name >= 0 ? String(trow[map.name] ?? '').trim() : `P-${pts.length + 1}`;
+    const readXY = (row) => {
       let x = isGeo ? parseGeo(row[map.x]) : parseNumber(row[map.x]);
       let y = isGeo ? parseGeo(row[map.y]) : parseNumber(row[map.y]);
-      if (isNaN(x) || isNaN(y)) {
-        errors.push({ row: excelRow, name, msg: 'Coordenada vacía o no numérica' });
+      let sw = false;
+      if (!isGeo && x > 1500000 && y < 1500000) { const t = x; x = y; y = t; sw = true; }
+      if (isGeo && Math.abs(x) <= 20 && Math.abs(y) > 60) { const t = x; x = y; y = t; sw = true; }
+      return { x, y, ok: isFinite(x) && isFinite(y), sw };
+    };
+
+    // 1) Grupos de filas
+    let groups;
+    if (o.group && map.name >= 0) {
+      const G = groupRows(table, map.name);
+      G.orphans.forEach(i => errors.push({ row: rowNo(i), name: '', msg: 'Fila sin nombre de calicata antes de la primera calicata' }));
+      groups = G.groups;
+    } else {
+      groups = table.rows.map((row, i) => ({ name: map.name >= 0 ? cellTxt(txt[i] || row, map.name) : '', idx: [i] }));
+    }
+
+    // 2) Un punto por grupo
+    groups.forEach((g, gi) => {
+      const first = g.idx[0];
+      const name = g.name || (map.name >= 0 ? '' : `P-${gi + 1}`);
+      const rowsXL = g.idx.map(rowNo);
+      // coordenada: la primera fila que la tenga
+      let xy = null; const diff = [];
+      g.idx.forEach(i => {
+        const r = readXY(table.rows[i]);
+        if (!r.ok) return;
+        if (!xy) { xy = Object.assign({ row: rowNo(i) }, r); return; }
+        const d = isGeo ? Math.hypot((r.x - xy.x) * 111320 * Math.cos(xy.y * Math.PI / 180), (r.y - xy.y) * 110540) : Math.hypot(r.x - xy.x, r.y - xy.y);
+        if (d > 0.5) diff.push({ row: rowNo(i), d });
+      });
+      if (!name && map.name >= 0) {
+        if (g.idx.every(i => table.rows[i].every(isBlank))) return;
+        errors.push({ row: rowsXL[0], name: '', msg: 'Fila sin nombre de calicata', rows: rowsXL }); return;
+      }
+      if (!xy) {
+        errors.push({ row: rowsXL[0], name, msg: g.idx.length > 1 ? 'Ninguna fila de la calicata tiene coordenadas' : 'Coordenada vacía o no numérica', rows: rowsXL });
         return;
       }
-      if (!isGeo && x > 1500000 && y < 1500000) { const t = x; x = y; y = t; swapped++; }
-      if (isGeo && Math.abs(x) <= 20 && Math.abs(y) > 60) { const t = x; x = y; y = t; swapped++; }
+      if (xy.sw) swapped++;
       let lon, lat;
-      try { [lon, lat] = toLonLat(x, y, crsId); } catch (e) {
-        errors.push({ row: excelRow, name, msg: 'No se pudo convertir: ' + e.message }); return;
+      try { [lon, lat] = toLonLat(xy.x, xy.y, crsId); } catch (e) {
+        errors.push({ row: xy.row, name, msg: 'No se pudo convertir: ' + e.message, rows: rowsXL }); return;
       }
       if (!isFinite(lon) || !isFinite(lat) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
-        errors.push({ row: excelRow, name, msg: 'Coordenada fuera de rango' }); return;
+        errors.push({ row: xy.row, name, msg: 'Coordenada fuera de rango', rows: rowsXL }); return;
       }
-      const z = map.z >= 0 ? parseNumber(row[map.z]) : NaN;
+      const firstVal = (j) => { if (j < 0) return ''; for (const i of g.idx) { const v = cellTxt(txt[i], j); if (v) return v; } return ''; };
+      const firstNum = (j) => { if (j < 0) return NaN; for (const i of g.idx) { const v = parseNumber(table.rows[i][j]); if (isFinite(v)) return v; } return NaN; };
+      const z = firstNum(map.z);
       const fields = [];
-      (map.extra || []).forEach(j => {
-        if (j === map.x || j === map.y) return;
-        const v = trow[j];
-        if (!isBlank(v)) fields.push([String(table.headers[j] || `Col ${j + 1}`), String(v)]);
-      });
-      pts.push({
-        row: excelRow, name: name || `P-${pts.length + 1}`, x, y, lon, lat, z: isNaN(z) ? null : z,
-        category: map.category >= 0 ? (String(trow[map.category] ?? '').trim() || '(sin categoría)') : '',
-        description: map.description >= 0 ? String(trow[map.description] ?? '').trim() : '',
-        fields
-      });
+      extra.forEach(j => { const v = firstVal(j); if (v) fields.push([String(table.headers[j] || `Col ${j + 1}`), v]); });
+      // estratos
+      let st = null;
+      if (strata.length) {
+        const srows = [], snums = [];
+        g.idx.forEach(i => {
+          const vals = strata.map(j => cellTxt(txt[i], j));
+          if (vals.some(v => v)) { srows.push(vals); snums.push(rowNo(i)); }
+        });
+        if (srows.length) st = { head: strata.map(j => String(table.headers[j] || `Col ${j + 1}`)), rows: srows, rowNums: snums };
+      }
+      const p = {
+        row: rowsXL[0], rows: rowsXL, name: name || `P-${pts.length + 1}`, x: xy.x, y: xy.y, lon, lat, z: isNaN(z) ? null : z,
+        category: map.category >= 0 ? (firstVal(map.category) || '(sin categoría)') : '',
+        categoryLabel: map.category >= 0 ? String(table.headers[map.category] || 'Categoría') : '',
+        description: map.description >= 0 ? firstVal(map.description) : '',
+        fields, strata: st, issues: []
+      };
+      if (diff.length) {
+        const dm = Math.max(...diff.map(d => d.d));
+        p.issues.push({ level: 'warn', code: 'incons', msg: `Coordenadas distintas entre sus filas (hasta ${dm < 1000 ? dm.toFixed(1) + ' m' : (dm / 1000).toFixed(2) + ' km'}; filas ${diff.map(d => d.row).join(', ')}). Se usó la de la fila ${xy.row}.` });
+      }
+      if (g.split) p.issues.push({ level: 'warn', code: 'split', msg: `Sus filas no están juntas en la tabla (filas ${rowsXL.join(', ')}). Se unieron en una sola calicata.` });
+      pts.push(p);
     });
-    if (swapped) warnings.push(`${swapped} fila(s) tenían Este/Norte invertidos; se corrigieron automáticamente.`);
-    // Control de zona / Perú
-    const out = pts.filter(p => p.lon < -82 || p.lon > -68 || p.lat < -18.6 || p.lat > 0.2).length;
-    if (out) warnings.push(`${out} punto(s) caen fuera del Perú. Revisa la zona UTM o el datum.`);
-    const c = getCRS(crsId);
-    if (c.zone && pts.length) {
-      const z0 = -186 + c.zone * 6, z1 = z0 + 6; // límites de la zona
-      const off = pts.filter(p => p.lon < z0 - 1.5 || p.lon > z1 + 1.5).length;
-      if (off) warnings.push(`${off} punto(s) quedan lejos de la zona ${c.zone}S; posible zona equivocada.`);
+    if (swapped) warnings.push(`${swapped} punto(s) tenían Este/Norte invertidos; se corrigieron automáticamente.`);
+    if (!o.group) {
+      const seen = new Map();
+      pts.forEach(p => { const k = nameKey(p.name); seen.set(k, (seen.get(k) || 0) + 1); });
+      const rep = [...seen.values()].filter(n => n > 1).length;
+      if (rep) warnings.push(`${rep} nombre(s) se repiten en varias filas. Si la tabla tiene una fila por estrato, activa «Agrupar por calicata».`);
     }
-    return { points: pts, errors, warnings };
+    return { points: pts, errors, warnings, info };
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  Revisión de coordenadas antes de generar el KMZ
+   * ------------------------------------------------------------------ */
+  const PERU = { lonMin: -81.45, lonMax: -68.6, latMin: -18.4, latMax: 0.05 };
+  function inPeru(lon, lat) { return lon >= PERU.lonMin && lon <= PERU.lonMax && lat >= PERU.latMin && lat <= PERU.latMax; }
+  function distM(a, b) {
+    const R = 6371008.8, r = Math.PI / 180;
+    const dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  function fmtDist(d) { return d < 1 ? d.toFixed(2) + ' m' : d < 1000 ? d.toFixed(1) + ' m' : (d / 1000).toFixed(d < 10000 ? 2 : 1) + ' km'; }
+  function median(a) { if (!a.length) return NaN; const s = a.slice().sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+
+  /**
+   * Revisa los puntos: rango UTM, Perú, zona, puntos alejados del resto y coordenadas repetidas.
+   * opts: {dupTol: metros (0 = solo idénticas)}
+   * Agrega p.issues [{level:'err'|'warn'|'info', code, msg}] y p.status ('ok'|'warn'|'err').
+   * Devuelve {counts:{ok,warn,err}, dupPairs, center}
+   */
+  function checkPoints(points, crsId, opts) {
+    const o = Object.assign({ dupTol: 1 }, opts);
+    const c = getCRS(crsId);
+    const isGeo = c.id === 'GEO';
+    points.forEach(p => { p.issues = (p.issues || []).filter(i => i.code === 'incons' || i.code === 'split'); });
+    // rango UTM y Perú
+    points.forEach(p => {
+      if (!isGeo) {
+        if (p.x < 160000 || p.x > 840000) p.issues.push({ level: 'err', code: 'utmE', msg: `Este ${fmt(p.x, 3)} fuera del rango UTM (160 000 – 840 000 m).` });
+        if (p.y <= 0 || p.y > 10000000) p.issues.push({ level: 'err', code: 'utmN', msg: `Norte ${fmt(p.y, 3)} fuera del rango UTM sur (0 – 10 000 000 m).` });
+        else if (p.y < 7900000) p.issues.push({ level: 'err', code: 'utmN', msg: `Norte ${fmt(p.y, 3)} demasiado bajo para el Perú (mínimo ≈ 7 960 000 m). Revisa si falta o sobra un dígito.` });
+      }
+      if (!inPeru(p.lon, p.lat)) p.issues.push({ level: 'err', code: 'peru', msg: `Cae fuera del Perú (lat ${fmt(p.lat, 5)}, lon ${fmt(p.lon, 5)}).` });
+      if (c.zone) {
+        const z0 = -186 + c.zone * 6, z1 = z0 + 6;
+        const out = p.lon < z0 ? z0 - p.lon : p.lon > z1 ? p.lon - z1 : 0;
+        if (out > 1.5) p.issues.push({ level: 'err', code: 'zone', msg: `Queda a ${out.toFixed(1)}° fuera de la zona ${c.zone}S: probable zona o datum equivocado.` });
+        else if (out > 0) p.issues.push({ level: 'info', code: 'zoneExt', msg: `Está ${fmtDist(out * 111320 * Math.cos(p.lat * Math.PI / 180))} fuera del límite de la zona ${c.zone}S (zona extendida; normal si el proyecto cruza zonas).` });
+      }
+    });
+    // centro del proyecto con los puntos sin error
+    const good = points.filter(p => !p.issues.some(i => i.level === 'err'));
+    const base = good.length >= 3 ? good : points;
+    const center = { lon: median(base.map(p => p.lon)), lat: median(base.map(p => p.lat)) };
+    // alejados del resto
+    if (base.length >= 4) {
+      const d = base.map(p => distM(p, center));
+      const md = median(d);
+      const lim = Math.max(20000, md * 6);
+      points.forEach(p => {
+        if (p.issues.some(i => i.level === 'err')) return;
+        const dp = distM(p, center);
+        if (dp > lim) p.issues.push({ level: 'warn', code: 'far', msg: `Muy alejada del resto (${fmtDist(dp)} del centro del proyecto). Revisa si hay un dígito errado.` });
+      });
+    }
+    // sugerencia de zona para los que caen fuera
+    if (c.zone && good.length) {
+      points.forEach(p => {
+        if (!p.issues.some(i => i.code === 'zone' || i.code === 'peru' || i.code === 'far')) return;
+        for (const alt of CRS.filter(k => k.zone && k.datum === c.datum && k.zone !== c.zone)) {
+          try {
+            const [lo, la] = toLonLat(p.x, p.y, alt.id);
+            const q = { lon: lo, lat: la };
+            if (inPeru(lo, la) && distM(q, center) < 150000) { p.issues.push({ level: 'info', code: 'sugg', msg: `Con ${alt.label} caería dentro del área del proyecto (${fmtDist(distM(q, center))} del centro).` }); break; }
+          } catch (e) { /* */ }
+        }
+      });
+    }
+    // coordenadas repetidas entre calicatas distintas (rejilla)
+    const tol = Math.max(0.001, +o.dupTol || 0);
+    const cell = Math.max(tol, 1);
+    const grid = new Map(), dupPairs = [];
+    const keyXY = (p) => isGeo ? [p.lon * 111320 * Math.cos(p.lat * Math.PI / 180), p.lat * 110540] : [p.x, p.y];
+    points.forEach((p, i) => {
+      const [x, y] = keyXY(p);
+      const gx = Math.floor(x / cell), gy = Math.floor(y / cell);
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+        (grid.get((gx + a) + ':' + (gy + b)) || []).forEach(j => {
+          const q = points[j], [qx, qy] = keyXY(q);
+          const d = Math.hypot(x - qx, y - qy);
+          if (d <= tol && nameKey(p.name) !== nameKey(q.name)) dupPairs.push([j, i, d]);
+        });
+      }
+      const k = gx + ':' + gy; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i);
+    });
+    dupPairs.forEach(([i, j, d]) => {
+      const a = points[i], b = points[j];
+      const t = d < 0.005 ? 'Coordenada idéntica a' : `A ${fmtDist(d)} de`;
+      a.issues.push({ level: 'warn', code: 'dup', msg: `${t} ${b.name} (fila ${b.row}).` });
+      b.issues.push({ level: 'warn', code: 'dup', msg: `${t} ${a.name} (fila ${a.row}).` });
+    });
+    const counts = { ok: 0, warn: 0, err: 0 };
+    points.forEach(p => {
+      if (p.issues.some(i => i.level === 'err' || i.code === 'far')) p.issues = p.issues.filter(i => i.code !== 'zoneExt');
+      p.status = p.issues.some(i => i.level === 'err') ? 'err' : p.issues.some(i => i.level === 'warn') ? 'warn' : 'ok';
+      counts[p.status]++;
+    });
+    return { counts, dupPairs: dupPairs.length, center };
   }
 
   function categoriesOf(points) {
@@ -444,6 +645,15 @@
    * ------------------------------------------------------------------ */
   function fmt(n, d) { return n == null || isNaN(n) ? '' : Number(n).toFixed(d); }
 
+  function strataHTML(st, brand) {
+    if (!st || !st.rows.length) return '';
+    const th = ['N°'].concat(st.head).map(h => `<th style="padding:3px 6px;background:${brand};color:#fff;font-weight:600;text-align:left;white-space:nowrap">${esc(h)}</th>`).join('');
+    const trs = st.rows.map((r, i) => `<tr style="background:${i % 2 ? '#ffffff' : '#F3EFFA'}"><td style="padding:3px 6px;color:#6E6880">${i + 1}</td>` +
+      r.map(v => `<td style="padding:3px 6px;color:#111;vertical-align:top">${esc(v)}</td>`).join('') + '</tr>').join('');
+    return `<div style="margin-top:8px;font-weight:700;color:${brand};font-size:12px">Estratos (${st.rows.length})</div>` +
+      `<table style="border-collapse:collapse;width:100%;font-size:11px;border:1px solid #DDD5EE;margin-top:3px"><tr>${th}</tr>${trs}</table>`;
+  }
+
   function balloonHTML(p, crsId, brand) {
     const c = getCRS(crsId);
     const rows = [];
@@ -454,14 +664,17 @@
       rows.push(['Lat / Lon WGS84', `${fmt(p.lat, 6)}, ${fmt(p.lon, 6)}`]);
     }
     if (p.z != null) rows.push(['Cota (m s.n.m.)', fmt(p.z, 2)]);
+    if (p.category && p.category !== '(sin categoría)') rows.push([p.categoryLabel || 'Categoría', p.category]);
     p.fields.forEach(f => rows.push(f));
     if (p.description) rows.push(['Descripción', p.description]);
     const tr = rows.map((r, i) =>
       `<tr style="background:${i % 2 ? '#ffffff' : '#F3EFFA'}"><td style="padding:3px 8px;color:#4a4a4a;font-weight:600;white-space:nowrap;vertical-align:top">${esc(r[0])}</td>` +
       `<td style="padding:3px 8px;color:#111">${esc(r[1])}</td></tr>`).join('');
-    return `<div style="font-family:Segoe UI,Arial,sans-serif;min-width:250px;max-width:${p.photos && p.photos.length ? 360 : 380}px">` +
+    const wide = p.strata && p.strata.rows.length ? Math.min(640, 300 + 70 * p.strata.head.length) : (p.photos && p.photos.length ? 360 : 380);
+    return `<div style="font-family:Segoe UI,Arial,sans-serif;min-width:250px;max-width:${wide}px">` +
       `<div style="background:${brand};color:#fff;padding:7px 10px;font-weight:700;font-size:14px;border-radius:4px 4px 0 0">${esc(p.name)}</div>` +
       `<table style="border-collapse:collapse;width:100%;font-size:12px;border:1px solid #DDD5EE">${tr}</table>` +
+      strataHTML(p.strata, brand) +
       (p.photos && p.photos.length ? `<div style="padding-top:6px">` + p.photos.map(ph =>
         `<div style="margin-top:6px"><img src="${esc(ph.href)}" width="${ph.width || 320}" style="border-radius:4px;border:1px solid #DDD5EE;display:block"/>` +
         `<div style="font-size:10px;color:#6E6880;padding-top:2px">${esc(ph.label || '')}</div></div>`).join('') + `</div>` : '') +
@@ -527,6 +740,10 @@
       if (p.category) ext.push(['Categoría', p.category]);
       p.fields.forEach(f => ext.push(f));
       if (p.description) ext.push(['Descripción', p.description]);
+      if (p.strata && p.strata.rows.length) {
+        ext.push(['Estratos', String(p.strata.rows.length)]);
+        p.strata.rows.forEach((r, i) => r.forEach((v, j) => { if (v) ext.push([`Estrato ${i + 1} · ${p.strata.head[j]}`, v]); }));
+      }
       if (p.photos && p.photos.length) ext.push(['Fotografías', p.photos.map(f => f.label).join(', ')]);
       const seen = new Set();
       const extXml = ext.filter(([k]) => { const ok = !seen.has(k); seen.add(k); return ok; })
@@ -784,18 +1001,25 @@
    * Devuelve {head, rows, kinds, vhead, vrows, counts}; kinds[i] ∈ 'feature' | 'vertex'.
    */
   function featuresToTables(sources, opts) {
-    const o = Object.assign({ types: { 'Punto': true, 'Línea': true, 'Polígono': true }, crsOut: 'AUTO', vertexLayout: 'inline', includeData: true }, opts);
+    const o = Object.assign({ types: { 'Punto': true, 'Línea': true, 'Polígono': true }, crsOut: 'AUTO', vertexLayout: 'inline', includeData: true, strataRows: true }, opts);
     if (o.vertices === false && !opts.vertexLayout) o.vertexLayout = 'none';
-    const dataKeys = [];
+    const dataKeys = [], strataCols = [];
     const feats = [];
+    const SRX = /^Estrato (\d+) · (.+)$/;
     sources.forEach(src => src.features.forEach(f => { if (o.types[f.type]) feats.push({ src, f }); }));
-    if (o.includeData) feats.forEach(({ f }) => Object.keys(f.data || {}).forEach(k => { if (k && !dataKeys.includes(k)) dataKeys.push(k); }));
+    if (o.includeData) feats.forEach(({ f }) => Object.keys(f.data || {}).forEach(k => {
+      const m = o.strataRows ? SRX.exec(k) : null;
+      if (m) { if (!strataCols.includes(m[2])) strataCols.push(m[2]); return; }
+      if (o.strataRows && k === 'Estratos') return;
+      if (k && !dataKeys.includes(k)) dataKeys.push(k);
+    }));
+    const expand = strataCols.length > 0;
     const BASE = ['N°', 'Archivo', 'Nombre', 'Carpeta', 'Geometría', 'Descripción', 'Vértice'];
     const dataLabel = (k) => BASE.includes(k) ? `${k} (dato)` : k;
     const multi = sources.length > 1;
     const head = ['N°'].concat(multi ? ['Archivo'] : [], ['Nombre', 'Carpeta', 'Geometría', 'N° vértices',
       'Longitud (°)', 'Latitud (°)', 'Altitud (m)', 'Este (m)', 'Norte (m)', 'Sistema UTM',
-      'Longitud / Perímetro (m)', 'Área (m²)', 'Área (ha)'], o.includeData ? ['Descripción'] : [], dataKeys.map(dataLabel));
+      'Longitud / Perímetro (m)', 'Área (m²)', 'Área (ha)'], o.includeData ? ['Descripción'] : [], dataKeys.map(dataLabel), expand ? ['Estrato N°'].concat(strataCols.map(dataLabel)) : []);
     const H = (h) => head.indexOf(h);
     const rows = [], kinds = [];
     const vhead = ['N° elemento'].concat(multi ? ['Archivo'] : [], ['Nombre', 'Geometría', 'Anillo', 'Vértice', 'Longitud (°)', 'Latitud (°)', 'Altitud (m)', 'Este (m)', 'Norte (m)', 'Sistema UTM', 'Lado al siguiente (m)']);
@@ -809,7 +1033,14 @@
         round(a.ref[0], 8), round(a.ref[1], 8), round(a.ref[2], 2), round(a.refUTM.e, 3), round(a.refUTM.n, 3), a.refUTM.label || '',
         a.length == null ? '' : round(a.length, 2), a.area == null ? '' : round(a.area, 2), a.area == null ? '' : round(a.area / 10000, 4)],
         o.includeData ? [f.description || ''] : [], dataKeys.map(k => (f.data || {})[k] ?? ''));
-      rows.push(r); kinds.push('feature');
+      if (expand) {
+        // una fila por estrato (KMZ generados con estratos); los datos de la calicata se repiten
+        const st = {};
+        Object.keys(f.data || {}).forEach(k => { const m = SRX.exec(k); if (m) { (st[m[1]] = st[m[1]] || {})[m[2]] = f.data[k]; } });
+        const nums = Object.keys(st).map(Number).sort((a, b) => a - b);
+        if (!nums.length) { rows.push(r.concat(['', ...strataCols.map(() => '')])); kinds.push('feature'); }
+        nums.forEach(n => { rows.push(r.concat([n, ...strataCols.map(c => st[n][c] ?? '')])); kinds.push('feature'); });
+      } else { rows.push(r); kinds.push('feature'); }
       if (f.type === 'Punto' || o.vertexLayout === 'none') return;
       const rings = f.type === 'Polígono' ? f.rings.map(openRing) : [f.coords];
       rings.forEach((ring, ri) => {
@@ -840,7 +1071,7 @@
         });
       });
     });
-    return { head, rows, kinds, vhead, vrows, counts };
+    return { head, rows, kinds, vhead, vrows, counts, elements: feats.length };
   }
   function round(v, d) { if (v == null || !isFinite(v)) return ''; const k = Math.pow(10, d); return Math.round(v * k) / k; }
 
@@ -1003,10 +1234,10 @@
   }
 
   return {
-    VERSION: '1.1.0', BRAND, CRS, getCRS, toLonLat, toUTM, zoneFromLon, parseNumber, parseGeo,
+    VERSION: '1.2.0', BRAND, CRS, getCRS, toLonLat, toUTM, zoneFromLon, parseNumber, parseGeo,
     kmlColor, fromKmlColor, shade, safeFileName, esc,
     ICONS, iconSVG, guessIcon, guessColor, PALETTE, SEMAFORO,
-    detectTable, detectColumns, preparePoints, categoriesOf, buildPointsKML, buildPointsKMZ, packKMZ,
+    detectTable, detectColumns, analyzeColumns, groupRows, nameKey, preparePoints, checkPoints, categoriesOf, strataHTML, buildPointsKML, buildPointsKMZ, packKMZ,
     parseKML, readKMZ, analyze, featuresToTables, mergeSources, mergeToKMZ, toGeoJSON
   };
 });

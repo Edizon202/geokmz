@@ -49,13 +49,14 @@
     crsId: 'WGS84_18S', mode: 'single', icon: 'calicata', color: K.BRAND, scale: 1, labels: true, labelColor: '#ffffff',
     labelScale: 0.8, useZ: false, folders: true, split: false, cats: {}, impCRS: 'AUTO', impVertices: true, impData: true,
     impTarget: 'new', restyle: true, polyColor: K.BRAND, polyAlpha: 0.25, lineWidth: 3, applyLines: false, hdrMode: 'auto',
-    vertexLayout: 'inline', float: false, photos: false, photoReduce: true, photoWidth: 320
+    vertexLayout: 'inline', float: false, photos: false, photoReduce: true, photoWidth: 320, dupTol: 1, revFilter: 'obs', impStrata: true
   };
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { /* sin almacenamiento */ }
   const S = {
     inExcel: false, mode: new URLSearchParams(location.search).get('mode') === 'float' ? 'float' : 'pane',
-    table: null, prep: null, imports: [], merge: [], dir: null, photoIndex: null, photoSrc: '',
+    table: null, prep: null, check: null, include: new Map(), group: false, extra: new Set(), strata: new Set(), levels: [],
+    imports: [], merge: [], dir: null, photoIndex: null, photoSrc: '',
     cfg: Object.assign({}, DEF, saved)
   };
   const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(S.cfg)); } catch (e) { /* */ } };
@@ -146,6 +147,15 @@
         return { values: rng.values, text: rng.text, address: rng.address, rowIndex: rng.rowIndex, colIndex: rng.columnIndex, note };
       });
     },
+    async select(sheet, r0, r1, c0, nc) {
+      return Excel.run(async ctx => {
+        const ws = sheet ? ctx.workbook.worksheets.getItem(sheet) : ctx.workbook.worksheets.getActiveWorksheet();
+        ws.activate();
+        ws.getRangeByIndexes(r0 - 1, c0, Math.max(1, r1 - r0 + 1), Math.max(1, nc)).select();
+        await ctx.sync();
+        return true;
+      });
+    },
     async write(base, T, opts) {
       return Excel.run(async ctx => {
         const sheets = ctx.workbook.worksheets; sheets.load('items/name');
@@ -222,20 +232,24 @@
   };
 
   const DEMO = {
-    values: [['Calicata', 'Este', 'Norte', 'Cota', 'Tipo', 'Prof. (m)', 'SUCS', 'AASHTO', 'Observación']].concat(
-      [['C-01', 178420.15, 8502310.42, 3412.5, 'Calicata', 1.5, 'GM', 'A-1-b', 'Plataforma'],
-       ['C-02', 178905.6, 8502788.1, 3420.1, 'Calicata', 1.5, 'SC', 'A-2-6', ''],
-       ['C-03', 179380.2, 8503102.9, 3431.8, 'Calicata', 1.5, 'CL', 'A-6', 'Nivel freático 1.2 m'],
-       ['C-04', 179911.0, 8503490.3, 3440.0, 'Calicata', 1.5, 'ML', 'A-4', ''],
-       ['T-01', 180300.7, 8503950.0, 3452.6, 'Trinchera', 2.0, 'GC', 'A-2-4', 'Talud de corte'],
-       ['P-01', 180820.4, 8504222.5, 3460.3, 'Perforación', 15.0, 'GP', 'A-1-a', 'SPT cada 1.5 m'],
-       ['DPL-01', 181240.9, 8504610.8, 3471.0, 'DPL', 3.0, '', '', ''],
-       ['CANT-01', 181960.3, 8505120.6, 3480.4, 'Cantera', '', 'GW', 'A-1-a', 'Cantera de río'],
-       ['C-05', 182310.0, 8505600.0, 3492.2, 'Calicata', 1.5, 'CH', 'A-7-6', 'Expansivo']]),
+    values: [['REGISTRO DE EXPLORACIÓN', '', '', '', '', '', '', '', '', ''],
+      ['Calicata', 'Este', 'Norte', 'Cota', 'Tipo', 'Estrato', 'De (m)', 'Hasta (m)', 'SUCS', 'Observación'],
+      ['C-01', 178420.15, 8502310.42, 3412.5, 'Calicata', 'E-1', 0, 0.3, 'OL', 'Plataforma'],
+      ['', '', '', '', '', 'E-2', 0.3, 1.1, 'GM', ''],
+      ['', '', '', '', '', 'E-3', 1.1, 1.5, 'GC', ''],
+      ['C-02', 178905.6, 8502788.1, 3420.1, 'Calicata', 'E-1', 0, 0.6, 'SC', ''],
+      ['C-02', 178905.6, 8502788.1, 3420.1, 'Calicata', 'E-2', 0.6, 1.5, 'CL', ''],
+      ['C-03', 179380.2, 8503102.9, 3431.8, 'Calicata', 'E-1', 0, 0.8, 'CL', 'Nivel freático 1.2 m'],
+      ['C-03', 179385.1, 8503103.5, 3431.8, 'Calicata', 'E-2', 0.8, 1.5, 'ML', 'Nivel freático 1.2 m'],
+      ['C-04', 178905.6, 8502788.1, 3440.0, 'Calicata', 'E-1', 0, 1.5, 'ML', ''],
+      ['T-01', 180300.7, 8503950.0, 3452.6, 'Trinchera', 'E-1', 0, 2.0, 'GC', 'Talud de corte'],
+      ['C-05', 180820.4, 8052310.0, 3460.3, 'Calicata', 'E-1', 0, 1.5, 'GP', ''],
+      ['C-06', 950000.0, 8504610.8, 3471.0, 'Calicata', 'E-1', 0, 1.5, 'SM', '']],
     async listSources() { return [{ value: 't:Calicatas', label: 'Tabla: Calicatas' }]; },
     async read() {
-      return { values: this.values, text: this.values.map(r => r.map(v => String(v))), address: 'Hoja1!A1:I10', rowIndex: 0, colIndex: 0, note: '' };
+      return { values: this.values, text: this.values.map(r => r.map(v => String(v))), address: 'Hoja1!A1:J13', rowIndex: 0, colIndex: 0, note: '' };
     },
+    async select(...a) { console.log('[demo] select', a); return true; },
     async write(base, T, opts) {
       console.log('[demo] write', base, T.head, T.rows.length, T.vrows.length, opts);
       return { sheet: base + ' (demo)', vertices: T.vrows.length > 0 };
@@ -274,6 +288,7 @@
     },
     listSources() { return this.call('listSources', []); },
     read(src) { return this.call('read', [src]); },
+    select(...a) { return this.call('select', a); },
     write(base, T, opts) { return this.call('write', [base, T, opts]); }
   };
   function onParentMessage(arg) {
@@ -451,7 +466,8 @@
     const sheet = (r.address.split('!')[0] || '').replace(/^'|'$/g, '');
     const rowNumbers = D.rowIndex.map(i => r.rowIndex + i + 1);
     const headers = D.headers.map((h, j) => /^Columna \d+$/.test(h) ? `Columna ${colLetter(r.colIndex + j)}` : h);
-    S.table = { headers, short: D.short, rows: D.rows, text: D.text, rowNumbers, address: r.address, sheet, src };
+    S.table = { headers, short: D.short, rows: D.rows, text: D.text, rowNumbers, address: r.address, sheet, src, colIndex: r.colIndex };
+    S.include = new Map(); S.warnAck = false;
     const hdrTxt = D.headerRows.length
       ? `encabezado en fila${D.headerRows.length > 1 ? 's' : ''} ${D.headerRows.map(i => r.rowIndex + i + 1).join('–')}`
       : 'sin encabezado';
@@ -479,6 +495,28 @@
     if (sel.value === '' || sel.selectedIndex < 0) sel.value = optional ? '-1' : '0';
   }
 
+  const CAT_ALT = /\b(tipo|categoria|clase|estado|grupo|tramo|sector|calificacion|resultado|prospeccion)\b/;
+  function mappedCols(m) { return [m.name, m.x, m.y, m.z, m.category, m.description].filter(i => i >= 0); }
+  function freeCols(m) { const u = mappedCols(m || currentMap()); return S.table.headers.map((_, i) => i).filter(i => !u.includes(i)); }
+
+  /** Asigna las columnas libres a «calicata» o «estrato» según su contenido */
+  function autoAssign() {
+    const m = currentMap();
+    const free = freeCols(m);
+    if (S.group) {
+      S.extra = new Set(free.filter(i => S.levels[i] === 'calicata'));
+      S.strata = new Set(free.filter(i => S.levels[i] === 'estrato'));
+    } else {
+      S.extra = new Set(free.filter(i => S.levels[i] !== 'empty'));
+      S.strata = new Set();
+    }
+  }
+  function analyzeGroups() {
+    const nameCol = +$('#mapName').value;
+    S.an = nameCol >= 0 ? K.analyzeColumns(S.table, nameCol) : { groups: S.table.rows.length, rows: S.table.rows.length, multi: 0, levels: S.table.headers.map(() => 'calicata'), grouped: false };
+    S.levels = S.an.levels;
+  }
+
   function setupColumns() {
     const H = S.table.headers;
     const det = K.detectColumns(H, { short: S.table.short, rows: S.table.rows });
@@ -490,11 +528,36 @@
     fillSelect($('#mapCategory'), H, m.category, true);
     fillSelect($('#mapDesc'), H, m.description, true);
     if (det.geographic) { S.cfg.crsId = 'GEO'; $('#crsSelect').value = 'GEO'; }
-    S.extra = new Set(H.map((_, i) => i).filter(i => ![m.name, m.x, m.y, m.z, m.category, m.description].includes(i)));
+    analyzeGroups();
+    S.group = !!S.an.grouped;
+    $('#chkGroup').checked = S.group;
+    if (S.group) {
+      // en tablas por estrato, la categoría y la descripción deben ser de la calicata (no del estrato)
+      if (m.category >= 0 && S.levels[m.category] === 'estrato') {
+        const used = [m.name, m.x, m.y, m.z, m.description];
+        const alt = H.findIndex((h, i) => !used.includes(i) && S.levels[i] === 'calicata' && CAT_ALT.test(K.nameKey(h).replace(/[^a-z]/g, ' ')));
+        $('#mapCategory').value = String(alt);
+      }
+      if (m.description >= 0 && S.levels[m.description] === 'estrato') $('#mapDesc').value = '-1';
+    }
+    autoAssign();
     renderChips();
-    if (m.category >= 0) setMode('category');
+    if (+$('#mapCategory').value >= 0) setMode('category');
     const ok = m.name >= 0 && m.x >= 0 && m.y >= 0;
-    $('#cardColumns').classList.toggle('collapsed', ok);
+    $('#cardColumns').classList.toggle('collapsed', ok && !S.group);
+  }
+
+  function renderGroupInfo() {
+    const box = $('#groupInfo');
+    if (!S.table || !S.an) { box.innerHTML = ''; return; }
+    const a = S.an;
+    if (S.group) {
+      box.innerHTML = `<b>${a.rows}</b> fila(s) → <b>${a.groups}</b> calicata(s)` + (a.multi ? ` · ${a.multi} con varios estratos` : '') +
+        (a.orphans ? ` · ${a.orphans} fila(s) sin calicata al inicio` : '') + '. Las filas sin nombre (celdas combinadas) se suman a la calicata de arriba.';
+    } else {
+      box.innerHTML = a.multi ? `Hay <b>${a.multi}</b> nombre(s) repetidos: si cada fila es un estrato, activa esta opción.` : 'Cada fila es un punto.';
+    }
+    $('#strataBox').hidden = !S.group;
   }
 
   function renderColSummary() {
@@ -502,32 +565,41 @@
     const H = S.table.headers, m = currentMap();
     const item = (lbl, i) => i >= 0 ? `<span>${lbl}: <b>${esc(H[i])}</b></span>` : '';
     const geo = $('#crsSelect').value === 'GEO';
-    const extra = m.extra.filter(i => ![m.z, m.category, m.description].includes(i)).length;
+    const extra = m.extra.length, strat = m.strata.length;
     $('#colSummary').innerHTML = item('Nombre', m.name) + item(geo ? 'Lon' : 'Este', m.x) + item(geo ? 'Lat' : 'Norte', m.y) +
       item('Cota', m.z) + item('Categoría', m.category) + item('Descripción', m.description) +
-      (extra ? `<span>+ <b>${extra}</b> dato(s) en la ficha</span>` : '') + `<span>Clic en «Columnas» para editar</span>`;
-    $('#sumColumns').textContent = `${H.length} columnas`;
+      (extra ? `<span>+ <b>${extra}</b> dato(s) de la calicata</span>` : '') +
+      (S.group ? `<span>Estratos: <b>${strat}</b> columna(s)</span>` : '') + `<span>Clic en «Columnas» para editar</span>`;
+    $('#sumColumns').textContent = S.group && S.an ? `${S.an.groups} calicatas · ${S.an.rows} filas` : `${H.length} columnas`;
+    renderGroupInfo();
   }
 
   function renderChips() {
     const H = S.table.headers;
-    const used = currentMap();
-    const box = $('#extraChips');
-    const free = H.map((h, i) => i).filter(i => ![used.name, used.x, used.y, used.z, used.category, used.description].includes(i));
+    const free = freeCols();
+    [...S.extra].forEach(i => { if (!free.includes(i)) S.extra.delete(i); });
+    [...S.strata].forEach(i => { if (!free.includes(i)) S.strata.delete(i); });
     renderColSummary();
-    box.innerHTML = free.length ? free.map(i => `<span class="chip ${S.extra.has(i) ? 'on' : ''}" data-idx="${i}">${esc(H[i])}</span>`).join('')
-      : '<span class="hint">No hay más columnas.</span>';
-    $$('.chip', box).forEach(c => c.onclick = () => {
-      const i = +c.dataset.idx; S.extra.has(i) ? S.extra.delete(i) : S.extra.add(i);
-      c.classList.toggle('on'); recompute(true); renderColSummary();
-    });
+    const draw = (boxSel, set, other) => {
+      const box = $(boxSel);
+      box.innerHTML = free.length ? free.map(i => `<span class="chip ${set.has(i) ? 'on' : ''}" data-idx="${i}" title="${esc(H[i])}${S.group && S.levels[i] === 'estrato' ? ' · cambia entre estratos' : ''}">${esc(H[i])}</span>`).join('')
+        : '<span class="hint">No hay más columnas.</span>';
+      $$('.chip', box).forEach(c => c.onclick = () => {
+        const i = +c.dataset.idx;
+        if (set.has(i)) set.delete(i); else { set.add(i); other.delete(i); }
+        renderChips(); recompute(true);
+      });
+    };
+    draw('#extraChips', S.extra, S.strata);
+    if (S.group) draw('#strataChips', S.strata, S.extra);
   }
 
   function currentMap() {
     return {
       name: +$('#mapName').value, x: +$('#mapX').value, y: +$('#mapY').value, z: +$('#mapZ').value,
       category: +$('#mapCategory').value, description: +$('#mapDesc').value,
-      extra: [...(S.extra || [])].sort((a, b) => a - b)
+      extra: [...(S.extra || [])].sort((a, b) => a - b),
+      strata: S.group ? [...(S.strata || [])].sort((a, b) => a - b) : []
     };
   }
 
@@ -540,29 +612,72 @@
     $('#lblY span').firstChild.nodeValue = geo ? 'Latitud ' : 'Norte (Y) ';
     const map = currentMap();
     map.extra = map.extra.filter(i => ![map.z, map.category, map.description].includes(i));
-    S.prep = K.preparePoints(S.table, map, crs);
+    S.prep = K.preparePoints(S.table, map, crs, { group: S.group });
+    S.check = K.checkPoints(S.prep.points, crs, { dupTol: +$('#dupTol').value });
     ensureCats();
     renderValidation();
+    renderReview();
     if (!quiet) renderCatTable();
     renderColSummary();
     drawExport();
     if (S.photoIndex) matchPhotos();
   }
 
+  /** ¿La calicata va en el KMZ? (las que tienen error quedan fuera salvo que se marquen) */
+  const isIncluded = (p) => { const k = K.nameKey(p.name) + '@' + p.row; return S.include.has(k) ? S.include.get(k) : p.status !== 'err'; };
+  const setIncluded = (p, v) => { S.include.set(K.nameKey(p.name) + '@' + p.row, v); };
+  function exportPoints() { return S.prep ? S.prep.points.filter(isIncluded) : []; }
+
   function renderValidation() {
-    const p = S.prep, box = $('#validation');
+    const p = S.prep, box = $('#validation'), c = S.check.counts;
+    const n = p.points.length, inc = exportPoints().length;
+    const unit = S.group ? 'calicata(s)' : 'punto(s)';
     let h = '';
-    if (p.points.length) h += `<div class="vmsg ok">${ICO.ok}<div><b>${p.points.length}</b> punto(s) válidos · ${esc(K.getCRS(S.cfg.crsId).label)}</div></div>`;
+    if (n) {
+      h += `<div class="vmsg ok">${ICO.ok}<div><b>${n}</b> ${unit} · ${esc(K.getCRS(S.cfg.crsId).label)}` +
+        (S.group ? ` · ${S.table.rows.length} filas` : '') + `<br><b>${c.ok}</b> sin observaciones` +
+        (c.warn ? ` · <b>${c.warn}</b> con advertencias` : '') + (c.err ? ` · <b>${c.err}</b> con error` : '') +
+        `<br>Irán al KMZ: <b>${inc}</b> de ${n}</div></div>`;
+    }
+    if (S.check.dupPairs) h += `<div class="vmsg warn">${ICO.warn}<div><b>${S.check.dupPairs}</b> par(es) de calicatas distintas con la misma coordenada.</div></div>`;
     p.warnings.forEach(w => { h += `<div class="vmsg warn">${ICO.warn}<div>${esc(w)}</div></div>`; });
     if (p.errors.length) {
-      h += `<div class="vmsg err">${ICO.err}<div><b>${p.errors.length}</b> fila(s) omitidas<details><summary>Ver detalle</summary><ul>` +
+      h += `<div class="vmsg err">${ICO.err}<div><b>${p.errors.length}</b> fila(s) o calicata(s) omitidas<details><summary>Ver detalle</summary><ul>` +
         p.errors.slice(0, 40).map(e => `<li>Fila ${e.row}${e.name ? ' (' + esc(e.name) + ')' : ''}: ${esc(e.msg)}</li>`).join('') +
         (p.errors.length > 40 ? `<li>… y ${p.errors.length - 40} más</li>` : '') + '</ul></details></div></div>';
     }
-    if (!p.points.length) h += `<div class="vmsg err">${ICO.err}<div>No hay puntos válidos. Revisa las columnas de coordenadas.</div></div>`;
+    if (!n) h += `<div class="vmsg err">${ICO.err}<div>No hay puntos válidos. Revisa las columnas de coordenadas.</div></div>`;
     box.innerHTML = h;
-    $('#btnExport').disabled = !p.points.length;
-    $('#sumCRS').textContent = `${K.getCRS(S.cfg.crsId).label} · ${p.points.length} ptos`;
+    $('#btnExport').disabled = !inc;
+    $('#btnExport').innerHTML = `<i>${ICO.kmzOut}</i> Generar KMZ` + (inc ? ` (${inc} ${S.group ? 'calicatas' : 'puntos'})` : '');
+    $('#sumCRS').textContent = `${K.getCRS(S.cfg.crsId).label} · ${inc}/${n}` + (c.err || c.warn ? ` · ${c.err + c.warn} obs.` : '');
+  }
+
+  function renderReview() {
+    const box = $('#reviewList');
+    const pts = S.prep ? S.prep.points : [];
+    $('#reviewBox').hidden = !pts.length;
+    if (!pts.length) { box.innerHTML = ''; return; }
+    const all = S.cfg.revFilter === 'all';
+    const list = pts.map((p, i) => ({ p, i })).filter(({ p }) => all || p.status !== 'ok' || !isIncluded(p));
+    if (!list.length) { box.innerHTML = `<div class="rv-empty">${ICO.ok} Todas las coordenadas están bien. Usa «Todas» para ver la lista completa.</div>`; return; }
+    const ico = { ok: ICO.ok, warn: ICO.warn, err: ICO.err };
+    box.innerHTML = list.slice(0, 400).map(({ p, i }) => {
+      const meta = [p.strata ? `${p.strata.rows.length} estrato(s)` : '', p.rows.length > 1 ? `filas ${p.rows[0]}–${p.rows[p.rows.length - 1]}` : `fila ${p.row}`,
+        S.cfg.crsId === 'GEO' ? `${K.esc(p.lat.toFixed(6))}, ${K.esc(p.lon.toFixed(6))}` : `E ${p.x.toFixed(2)} · N ${p.y.toFixed(2)}`].filter(Boolean).join(' · ');
+      return `<div class="rv ${isIncluded(p) ? '' : 'off'}" data-i="${i}"><input type="checkbox" ${isIncluded(p) ? 'checked' : ''} title="Incluir en el KMZ">` +
+        `<span class="st ${p.status}">${ico[p.status]}</span><div><span class="nm" title="Ir a sus filas en Excel">${esc(p.name)}</span><span class="meta">${esc(meta)}</span>` +
+        (p.issues.length ? `<ul>${p.issues.map(x => `<li class="${x.level}">${esc(x.msg)}</li>`).join('')}</ul>` : '') + '</div></div>';
+    }).join('') + (list.length > 400 ? `<div class="rv-empty">… y ${list.length - 400} más</div>` : '');
+    $$('.rv', box).forEach(row => {
+      const p = pts[+row.dataset.i];
+      $('input', row).onchange = (e) => { setIncluded(p, e.target.checked); row.classList.toggle('off', !e.target.checked); renderValidation(); if (S.photoIndex) matchPhotos(); };
+      $('.nm', row).onclick = () => guard(() => gotoRows(p));
+    });
+  }
+  async function gotoRows(p) {
+    const r0 = Math.min(...p.rows), r1 = Math.max(...p.rows);
+    await X().select(S.table.sheet, r0, r1, S.table.colIndex || 0, S.table.headers.length);
   }
 
   function styleOf(p) {
@@ -642,7 +757,7 @@
     box.innerHTML = cats.map((c, i) => {
       const st = S.cfg.cats[c.value];
       return `<div class="cat-row" data-idx="${i}"><span class="ic">${K.iconSVG(st.icon, st.color, 28)}</span>` +
-        `<span class="nm" title="${esc(c.value)}">${esc(c.value)}<small>${c.count} punto(s)</small></span>` +
+        `<span class="nm" title="${esc(c.value)}">${esc(c.value)}<small>${c.count} ${S.group ? 'calicata(s)' : 'punto(s)'}</small></span>` +
         `<select>${opts}</select><input type="color" value="${st.color}"></div>`;
     }).join('');
     $$('.cat-row', box).forEach(row => {
@@ -734,14 +849,14 @@
   function matchPhotos() {
     const box = $('#photoStatus');
     if (!S.photoIndex) { box.innerHTML = ''; $('#sumPhotos').textContent = ''; return; }
-    const pts = S.prep ? S.prep.points : [];
+    const pts = exportPoints();
     const withP = pts.filter(p => photosFor(p).length);
     const without = pts.filter(p => !photosFor(p).length);
     const used = withP.reduce((a, p) => a + photosFor(p).length, 0);
     let h = `<div class="vmsg ok">${ICO.ok}<div><b>${esc(S.photoSrc)}</b>: ${S.photoTotal} foto(s) · ` +
-      `<b>${withP.length}</b> de ${pts.length} punto(s) con foto · ${used} foto(s) se incluirán</div></div>`;
+      `<b>${withP.length}</b> de ${pts.length} ${S.group ? 'calicata(s)' : 'punto(s)'} con foto · ${used} foto(s) se incluirán</div></div>`;
     if (without.length && pts.length) {
-      h += `<div class="vmsg warn">${ICO.warn}<div>${without.length} punto(s) sin foto<details><summary>Ver</summary>` +
+      h += `<div class="vmsg warn">${ICO.warn}<div>${without.length} ${S.group ? 'calicata(s)' : 'punto(s)'} sin foto<details><summary>Ver</summary>` +
         `<ul class="photo-list">${without.slice(0, 80).map(p => `<li>${esc(p.name)}</li>`).join('')}</ul></details></div></div>`;
     }
     if (S.photoHeic) h += `<div class="vmsg warn">${ICO.warn}<div>${S.photoHeic} foto(s) HEIC no se pueden incluir; guárdalas como JPG.</div></div>`;
@@ -788,7 +903,17 @@
   }
 
   async function doExport() {
-    if (!S.prep || !S.prep.points.length) throw new Error('No hay puntos válidos para exportar.');
+    const pts0 = exportPoints();
+    if (!pts0.length) throw new Error('No hay puntos válidos para exportar.');
+    const obs = pts0.filter(p => p.status !== 'ok');
+    if (obs.length && !S.warnAck) {
+      const errN = obs.filter(p => p.status === 'err').length;
+      const a = await ask(`<b>${obs.length}</b> ${S.group ? 'calicata(s)' : 'punto(s)'} incluidas tienen observaciones` +
+        (errN ? ` (<b>${errN}</b> con error)` : '') + ` en sus coordenadas:<br><span class="hint">${obs.slice(0, 8).map(p => esc(p.name)).join(', ')}${obs.length > 8 ? '…' : ''}</span>`,
+        [{ v: 'rev', t: 'Revisar' }, { v: 'go', t: 'Generar igual', primary: true }]);
+      if (a !== 'go') { const c = $('#cardCRS'); c.classList.remove('collapsed'); c.scrollIntoView({ behavior: 'smooth' }); S.cfg.revFilter = 'obs'; renderReview(); return; }
+      S.warnAck = true;
+    }
     const base = K.safeFileName($('#fileName').value.replace(/\.kmz$/i, ''), 'Calicatas');
     const split = $('#chkSplit').checked && +$('#mapCategory').value >= 0;
     if (split && !S.dir && canPickDir) {
@@ -800,7 +925,7 @@
     if (S.dir) await dirReady();
     busy('Generando KMZ…');
     const saved = [];
-    const ph = await attachPhotos(S.prep.points);
+    const ph = await attachPhotos(pts0);
     busy('Generando KMZ…');
     if (split) {
       const cats = K.categoriesOf(ph.points);
@@ -827,8 +952,8 @@
 
   async function excelAsSource() {
     if (!S.table) await readExcel();
-    if (!S.prep || !S.prep.points.length) throw new Error('No hay puntos válidos en la selección.');
-    const ph = await attachPhotos(S.prep.points);
+    if (!exportPoints().length) throw new Error('No hay puntos válidos en la selección.');
+    const ph = await attachPhotos(exportPoints());
     busy('Preparando capa de Excel…');
     const sym = symConfig();
     const { kml, icons } = K.buildPointsKML(ph.points, sym);
@@ -896,7 +1021,7 @@
   function impOpts() {
     const types = {};
     $$('.impType').forEach(c => { types[c.value] = c.checked; });
-    return { types, crsOut: $('#impCRS').value, vertexLayout: $('#vertexLayout').value, includeData: $('#chkImpData').checked };
+    return { types, crsOut: $('#impCRS').value, vertexLayout: $('#vertexLayout').value, includeData: $('#chkImpData').checked, strataRows: $('#chkStrataRows').checked };
   }
   function refreshImport() {
     renderList('#importList', S.imports, refreshImport, false);
@@ -911,7 +1036,9 @@
     const T = K.featuresToTables(S.imports, impOpts());
     const show = ['N°', 'Nombre', 'Geometría', 'Este (m)', 'Norte (m)', 'Sistema UTM', 'Longitud / Perímetro (m)', 'Área (m²)', 'Longitud (°)', 'Latitud (°)', 'Carpeta'];
     const idx = show.map(h => T.head.indexOf(h)).filter(i => i >= 0);
-    const extra = T.head.map((h, i) => i).filter(i => i > T.head.indexOf('Descripción') && T.head.indexOf('Descripción') >= 0).slice(0, 4);
+    const iSt = T.head.indexOf('Estrato N°');
+    const extra = iSt >= 0 ? T.head.map((h, i) => i).filter(i => i >= iSt).slice(0, 5)
+      : T.head.map((h, i) => i).filter(i => i > T.head.indexOf('Descripción') && T.head.indexOf('Descripción') >= 0).slice(0, 4);
     const cols = idx.concat(extra);
     const fmtv = (v) => typeof v === 'number' ? (Number.isInteger(v) ? v : v.toFixed(3)) : v;
     $('#impPreview').innerHTML = T.rows.length ?
@@ -919,8 +1046,8 @@
       T.rows.slice(0, 12).map((r, k) => `<tr class="${T.kinds[k] === 'feature' && T.kinds.includes('vertex') ? 'feat' : ''}">${cols.map(i => `<td title="${esc(r[i])}">${esc(fmtv(r[i]))}</td>`).join('')}</tr>`).join('') +
       '</table>' : '<div class="cat-empty">No hay elementos del tipo seleccionado.</div>';
     $('#btnInsert').disabled = !T.rows.length;
-    const nf = T.kinds.filter(k => k === 'feature').length;
-    $('#btnInsert').innerHTML = `<i>${ICO.table}</i> Insertar ${nf} elemento(s)` + (T.rows.length > nf ? ` + ${T.rows.length - nf} vértices` : '');
+    const nf = T.kinds.filter(k => k === 'feature').length, ne = T.elements || nf;
+    $('#btnInsert').innerHTML = `<i>${ICO.table}</i> Insertar ${ne} elemento(s)` + (nf > ne ? ` · ${nf} filas (una por estrato)` : '') + (T.rows.length > nf ? ` + ${T.rows.length - nf} vértices` : '');
   }
   async function doInsert() {
     const o = impOpts();
@@ -932,7 +1059,7 @@
     const r = await X().write(base, T, { target });
     idle();
     const nf = T.kinds.filter(k => k === 'feature').length;
-    toast(`${nf} elemento(s) insertados en <b>${esc(r.sheet)}</b>` +
+    toast(`${T.elements || nf} elemento(s) insertados en <b>${esc(r.sheet)}</b>` + (T.elements && nf > T.elements ? ` (${nf} filas, una por estrato)` : '') +
       (T.rows.length > nf ? ` con ${T.rows.length - nf} vértices debajo` : '') +
       (r.vertices ? ` y ${T.vrows.length} vértices en hoja aparte` : ''), 'ok', 6000);
   }
@@ -1031,8 +1158,15 @@
     // Exportar
     $('#hdrMode').value = S.cfg.hdrMode || 'auto';
     $('#hdrMode').onchange = () => { if (S.table) guard(readExcel); };
-    $('#btnExtraAll').onclick = () => { if (!S.table) return; const m = currentMap(); S.extra = new Set(S.table.headers.map((_, i) => i).filter(i => ![m.name, m.x, m.y, m.z, m.category, m.description].includes(i))); renderChips(); recompute(true); };
-    $('#btnExtraNone').onclick = () => { S.extra = new Set(); renderChips(); recompute(true); };
+    $('#btnExtraAll').onclick = () => { if (!S.table) return; autoAssign(); renderChips(); recompute(true); };
+    $('#btnExtraNone').onclick = () => { S.extra = new Set(); S.strata = new Set(); renderChips(); recompute(true); };
+    $('#chkGroup').onchange = (e) => { if (!S.table) return; S.group = e.target.checked; S.include = new Map(); S.warnAck = false; autoAssign(); renderChips(); recompute(); };
+    $('#dupTol').value = String(S.cfg.dupTol ?? 1);
+    $('#dupTol').onchange = (e) => { S.cfg.dupTol = +e.target.value; persist(); S.warnAck = false; recompute(true); };
+    $$('#revFilter button').forEach(b => {
+      b.classList.toggle('on', b.dataset.v === S.cfg.revFilter);
+      b.onclick = () => { $$('#revFilter button').forEach(x => x.classList.toggle('on', x === b)); S.cfg.revFilter = b.dataset.v; persist(); renderReview(); };
+    });
 
     // Fotografías
     $('#chkPhotos').checked = !!S.cfg.photos;
@@ -1050,7 +1184,9 @@
     $('#btnRefreshSrc').onclick = () => guard(async () => { await refreshSources(); toast('Lista de tablas y nombres actualizada'); });
     ['#mapName', '#mapX', '#mapY', '#mapZ', '#mapCategory', '#mapDesc'].forEach(s => $(s).onchange = () => {
       const m = currentMap();
-      [m.name, m.x, m.y, m.z, m.category, m.description].forEach(i => S.extra && S.extra.delete(i));
+      [m.name, m.x, m.y, m.z, m.category, m.description].forEach(i => { S.extra.delete(i); S.strata.delete(i); });
+      if (s === '#mapName') { analyzeGroups(); S.include = new Map(); if (S.group && !S.an.grouped && !S.an.multi) { /* mantiene la elección del usuario */ } autoAssign(); }
+      S.warnAck = false;
       renderChips(); recompute();
       if (s === '#mapCategory' && m.category >= 0) setMode('category');
     });
@@ -1080,6 +1216,8 @@
     $('#impCRS').onchange = (e) => { S.cfg.impCRS = e.target.value; persist(); renderPreview(); };
     $('#vertexLayout').value = S.cfg.vertexLayout || 'inline';
     $('#vertexLayout').onchange = (e) => { S.cfg.vertexLayout = e.target.value; persist(); renderPreview(); };
+    $('#chkStrataRows').checked = S.cfg.impStrata !== false;
+    $('#chkStrataRows').onchange = (e) => { S.cfg.impStrata = e.target.checked; persist(); renderPreview(); };
     $('#chkImpData').checked = S.cfg.impData; $('#chkImpData').onchange = (e) => { S.cfg.impData = e.target.checked; persist(); renderPreview(); };
     $$('#impTarget button').forEach(b => {
       b.classList.toggle('on', b.dataset.v === S.cfg.impTarget);

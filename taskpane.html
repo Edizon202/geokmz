@@ -58,6 +58,8 @@
       <div class="card collapsed" id="cardColumns" hidden>
         <h3><b>2</b> Columnas <span class="sum" id="sumColumns"></span></h3>
         <div id="colSummary" class="col-summary"></div>
+        <label class="check group-chk"><input type="checkbox" id="chkGroup"> <span>Agrupar filas por calicata <small>(tabla con una fila por estrato)</small></span></label>
+        <div id="groupInfo" class="hint"></div>
         <div class="grid2">
           <label><span>Nombre / código <em>*</em></span><select id="mapName"></select></label>
           <label><span>Categoría <small>(color · ícono)</small></span><select id="mapCategory"></select></label>
@@ -67,17 +69,38 @@
           <label><span>Descripción <small>(opcional)</small></span><select id="mapDesc"></select></label>
         </div>
         <div class="row tight sub-row">
-          <span class="sub grow">Datos adicionales en la ficha del punto</span>
-          <button class="btn ghost sm" id="btnExtraAll">Todas</button>
+          <span class="sub grow" id="lblExtra">Datos de la calicata <small>(una vez en la ficha)</small></span>
+          <button class="btn ghost sm" id="btnExtraAll" title="Asignar automáticamente">Auto</button>
           <button class="btn ghost sm" id="btnExtraNone">Ninguna</button>
         </div>
         <div id="extraChips" class="chips"></div>
+        <div id="strataBox" hidden>
+          <div class="sub">Datos por estrato <small>(tabla dentro de la ficha)</small></div>
+          <div id="strataChips" class="chips strat"></div>
+          <div class="hint">Clic en una columna para pasarla de un grupo al otro o quitarla.</div>
+        </div>
       </div>
 
       <div class="card" id="cardCRS" hidden>
-        <h3><b>3</b> Sistema de coordenadas <span class="sum" id="sumCRS"></span></h3>
+        <h3><b>3</b> Coordenadas y revisión <span class="sum" id="sumCRS"></span></h3>
         <select id="crsSelect" class="wide"></select>
+        <label class="full inline-lbl">Coordenadas repetidas entre calicatas
+          <select id="dupTol">
+            <option value="0">Solo idénticas</option>
+            <option value="1">A menos de 1 m</option>
+            <option value="5">A menos de 5 m</option>
+            <option value="10">A menos de 10 m</option>
+          </select>
+        </label>
         <div id="validation" class="validation"></div>
+        <div id="reviewBox" hidden>
+          <div class="row tight sub-row">
+            <span class="sub grow">Revisión por calicata</span>
+            <div class="seg mini" id="revFilter"><button data-v="obs" class="on">Con observaciones</button><button data-v="all">Todas</button></div>
+          </div>
+          <div id="reviewList" class="review"></div>
+          <div class="hint">Desmarca una calicata para dejarla fuera del KMZ. Clic en el nombre para ir a sus filas en Excel.</div>
+        </div>
       </div>
 
       <div class="card" id="cardSym" hidden>
@@ -174,6 +197,7 @@
           </select>
         </label>
         <label class="check"><input type="checkbox" id="chkImpData" checked> Incluir descripción y datos de cada elemento</label>
+        <label class="check"><input type="checkbox" id="chkStrataRows" checked> Una fila por estrato <small>(KMZ generados con estratos)</small></label>
         <div class="sub">Destino</div>
         <div class="seg" id="impTarget">
           <button data-v="new" class="on">Hoja nueva</button>
