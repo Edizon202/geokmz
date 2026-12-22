@@ -1057,7 +1057,7 @@
     const e = S.cad.estado, d = S.cad.dir;
     let cls = '', title, sub, btn;
     if (!d) { title = 'Sin carpeta de enlace'; sub = AYUDA_RUTA; btn = 'Elegir carpeta'; }
-    else if (S.cad.perm !== 'granted') { cls = 'warn'; title = d.name; sub = 'Excel necesita permiso para usar la carpeta.'; btn = 'Permitir'; }
+    else if (S.cad.perm !== 'granted') { cls = 'warn'; title = 'Elige la carpeta de enlace'; sub = AYUDA_RUTA; btn = 'Elegir carpeta'; }
     else if (e && e.vivo) {
       cls = 'ok'; title = `Conectado · ${esc(e.producto || 'Civil 3D')}`;
       sub = `${esc(d.name)} · GeoCAD ${esc(e.version || '')} · ${e.dibujos ? e.dibujos.length : 0} dibujo(s) abierto(s)`; btn = 'Cambiar';
@@ -1066,8 +1066,7 @@
     box.className = 'link-box ' + cls;
     box.innerHTML = `<span class="dot"></span><div class="txt"><b>${title}</b>${sub}</div><button class="btn ghost sm" id="btnCadDir">${btn}</button>`;
     $('#btnCadDir').onclick = () => guard(async () => {
-      if (S.cad.dir && S.cad.perm !== 'granted') { await cadPerm(true); await refreshEstado(); }
-      else await pickCadDir();
+      await pickCadDir();
     });
     renderCadTargets();
   }
