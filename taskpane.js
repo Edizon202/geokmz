@@ -1013,6 +1013,9 @@
 
   /* ---------- carpeta de enlace ---------- */
   const ESTADO = 'geocad_estado.json';
+  // Carpeta de enlace de GeoCAD 1.3.1+: oculta (ProgramData) y fuera de Documentos/Escritorio
+  const RUTA_ENLACE = 'C:\\ProgramData\\Autodesk\\GeoCAD\\Enlace';
+  const AYUDA_RUTA = `Pulsa «Elegir carpeta», escribe <b>${RUTA_ENLACE}</b> en la casilla <i>Carpeta</i> y pulsa <i>Seleccionar carpeta</i> (es una carpeta oculta que crea GeoCAD al abrir Civil 3D).`;
   S.cad = { dir: null, perm: 'none', estado: null, timer: null };
   async function cadPerm(request) {
     const d = S.cad.dir; if (!d) return 'none';
@@ -1028,7 +1031,7 @@
     S.cad.dir = d;
     try { await IDB.set('cadDir', d); } catch (e) { /* */ }
     await refreshEstado();
-    if (!S.cad.estado) toast(`Carpeta <b>${esc(d.name)}</b> elegida. Si Civil 3D está abierto con GeoCAD, debe ser la carpeta <b>GeoKMZ-Civil3D</b> de tu usuario: <b>C:\\Users\\(usuario)\\GeoKMZ-Civil3D</b> (comando GEOENLACE en Civil 3D).`, 'warn', 9000);
+    if (!S.cad.estado) toast(`Carpeta <b>${esc(d.name)}</b> elegida, pero GeoCAD no está escribiendo allí. La carpeta correcta es <b>${RUTA_ENLACE}</b> (comando GEOENLACE en Civil 3D la muestra).`, 'warn', 10000);
   }
   async function readJSON(name) {
     const fh = await S.cad.dir.getFileHandle(name);
@@ -1053,13 +1056,13 @@
     const box = $('#cadLink'); if (!box) return;
     const e = S.cad.estado, d = S.cad.dir;
     let cls = '', title, sub, btn;
-    if (!d) { title = 'Sin carpeta de enlace'; sub = 'Elige la carpeta <b>C:\\Users\\(usuario)\\GeoKMZ-Civil3D</b> (la crea GeoCAD al abrir Civil 3D).'; btn = 'Elegir carpeta'; }
+    if (!d) { title = 'Sin carpeta de enlace'; sub = AYUDA_RUTA; btn = 'Elegir carpeta'; }
     else if (S.cad.perm !== 'granted') { cls = 'warn'; title = d.name; sub = 'Excel necesita permiso para usar la carpeta.'; btn = 'Permitir'; }
     else if (e && e.vivo) {
       cls = 'ok'; title = `Conectado · ${esc(e.producto || 'Civil 3D')}`;
       sub = `${esc(d.name)} · GeoCAD ${esc(e.version || '')} · ${e.dibujos ? e.dibujos.length : 0} dibujo(s) abierto(s)`; btn = 'Cambiar';
     } else if (e) { cls = 'warn'; title = 'Civil 3D no responde'; sub = `${esc(d.name)} · ábrelo (con GeoCAD) para enviar.`; btn = 'Cambiar'; }
-    else { cls = 'warn'; title = 'Civil 3D cerrado o carpeta equivocada'; sub = `${esc(d.name)} · no se encontró ${ESTADO}. Abre Civil 3D o elige la carpeta GeoKMZ-Civil3D.`; btn = 'Cambiar'; }
+    else { cls = 'warn'; title = 'Civil 3D cerrado o carpeta equivocada'; sub = `Carpeta «${esc(d.name)}» sin señal de GeoCAD. Abre Civil 3D o elige <b>${RUTA_ENLACE}</b>.`; btn = 'Cambiar'; }
     box.className = 'link-box ' + cls;
     box.innerHTML = `<span class="dot"></span><div class="txt"><b>${title}</b>${sub}</div><button class="btn ghost sm" id="btnCadDir">${btn}</button>`;
     $('#btnCadDir').onclick = () => guard(async () => {
